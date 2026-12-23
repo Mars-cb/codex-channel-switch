@@ -11,7 +11,7 @@ Linux 桌面端的非官方渠道选择扩展，附带独立的 MCP 渠道管理
 ```sh
 dest="$HOME/.codex/desktop-extensions/channel-switch"
 mkdir -p "$dest"
-cp desktop/{launch,build.py,picker.js} "$dest/"
+cp desktop/{launch,build.py,picker.js,codex_proxy.py} "$dest/"
 chmod +x "$dest/launch"
 python3.11 "$dest/build.py"
 ```
@@ -26,4 +26,4 @@ python3.11 "$dest/build.py"
 
 ## 测试
 
-使用 Node.js 22 或更高版本运行 `node desktop/test.js`。测试覆盖弹窗选择、取消、重复点击及导航清理，不调用真实模型。
+使用 Node.js 22 或更高版本运行 `node desktop/test.js`，使用 Python 3.11 运行 `python3.11 desktop/test_proxy.py`。测试覆盖弹窗选择、取消、重复点击、导航清理，以及自定义渠道在 `thread/start`、`model/list` 中使用自己的默认模型，不调用真实模型。

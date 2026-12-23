@@ -15,17 +15,13 @@ def codex_home():
     return Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex').expanduser()
 
 
-def channel_model():
-    home = codex_home()
-    try:
-        config = tomllib.loads((home / 'config.toml').read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return ''
-    provider = config.get('model_provider', 'openai')
+def channel_model(provider):
     if provider == 'openai':
         return ''
     try:
-        mapping = json.loads((home / 'channel-switch.json').read_text(encoding='utf-8'))
+        mapping = json.loads(
+            (codex_home() / 'channel-switch.json').read_text(encoding='utf-8')
+        )
     except (OSError, ValueError):
         mapping = {}
     if not isinstance(mapping, dict):
@@ -46,7 +42,7 @@ def transform_request(raw, pending):
     if method == 'thread/start' and isinstance(params, dict):
         provider = params.get('modelProvider') or _active_provider()
         if provider != 'openai':
-            model = channel_model()
+            model = channel_model(provider)
             if model:
                 message['params'] = {
                     **params,
@@ -55,7 +51,8 @@ def transform_request(raw, pending):
                     'allowProviderModelFallback': False,
                 }
     elif method == 'model/list' and 'id' in message:
-        pending.add(message['id'])
+        params = message.get('params') if isinstance(message.get('params'), dict) else {}
+        pending[message['id']] = params.get('modelProvider') or _active_provider()
     return json.dumps(message, ensure_ascii=False, separators=(',', ':')) + '\n'
 
 
@@ -73,10 +70,14 @@ def transform_response(raw, pending):
     except Exception:
         return raw
     request_id = message.get('id')
-    if not isinstance(message, dict) or request_id not in pending or 'result' not in message:
+    if (
+        not isinstance(message, dict)
+        or not isinstance(pending, dict)
+        or request_id not in pending
+        or 'result' not in message
+    ):
         return raw
-    pending.discard(request_id)
-    model = channel_model()
+    model = channel_model(pending.pop(request_id, ''))
     result = message.get('result')
     data = result.get('data') if isinstance(result, dict) else None
     if not model or not isinstance(data, list):
@@ -115,7 +116,7 @@ def main():
     args = sys.argv[1:]
     if args and args[0] != 'app-server':
         os.execv(str(ORIGINAL), [str(ORIGINAL), *args])
-    pending = set()
+    pending = {}
     process = subprocess.Popen(
         [str(ORIGINAL), *args],
         stdin=subprocess.PIPE,

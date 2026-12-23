@@ -8,4 +8,5 @@ if [ "${CODEX_HOME:-$HOME/.codex}" != "$HOME/.codex" ] || ! python3.11 "$base/bu
 fi
 export LD_LIBRARY_PATH="$app/compat/openssl/lib:$app/compat/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export OPENSSL_MODULES="$app/compat/openssl/lib/ossl-modules"
+export CODEX_CLI_PATH="$base/runtime/resources/codex"
 exec "$base/runtime/ChatGPT" "$@"
