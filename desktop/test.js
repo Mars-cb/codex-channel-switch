@@ -19,4 +19,5 @@ for(const [i,id] of ['openai','relay1','relay2'].entries()){
 api.choose(()=>count++);body[0].children.at(-1).onclick();assert.equal(count,3);
 api.choose(()=>count++);body[0].children[2].onclick();ctx.location.pathname='/local/test';ctx.history.pushState();assert.equal(api.take(),undefined);
 assert.equal(api.modelFor('relay2').model,'relay2-model');assert.equal(api.defaultProviderId,'openai');
+assert.equal(api.selectedProvider(),'openai');
 console.log('picker passed');

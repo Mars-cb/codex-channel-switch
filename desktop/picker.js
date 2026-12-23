@@ -1,9 +1,11 @@
 ;(()=>{
   const channels=__CHANNELS__;
   const defaultProviderId=__DEFAULT_CHANNEL__;
+  let selectedProviderId=defaultProviderId;
   let pending=null, dialog=null;
   function clear(){
     pending=null;
+    selectedProviderId=defaultProviderId;
     document.getElementById('desktop-channel-badge')?.remove();
   }
   function choose(next){
@@ -26,6 +28,7 @@
     for(const ch of channels)button(ch.name+'  ·  '+ch.model+'  ·  '+ch.id,()=>{
       dialog.close();clear();next();
       pending=ch;
+      selectedProviderId=ch.id;
       const badge=document.createElement('button');
       badge.id='desktop-channel-badge';
       badge.textContent='本次新聊天 · '+ch.name+'  ×';
@@ -48,6 +51,8 @@
   }
   window.__desktopChannels={choose,take(){
     const channel=pending;clear();return channel;
+  },selectedProvider(){
+    return selectedProviderId;
   },modelFor(id){
     return channels.find(ch=>ch.id===id);
   },defaultProviderId};
