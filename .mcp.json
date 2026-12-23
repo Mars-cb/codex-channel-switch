@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "channel_switch": {
+      "command": "python3.11",
+      "args": [
+        "${PLUGIN_ROOT}/server.py"
+      ],
+      "cwd": "${PLUGIN_ROOT}"
+    }
+  }
+}

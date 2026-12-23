@@ -1,0 +1,21 @@
+{
+  "name": "channel-switch",
+  "category": "Developer Tools",
+  "interface": {
+    "category": "Developer Tools",
+    "displayName": "Codex 渠道切换",
+    "shortDescription": "切换已登录账户或自定义服务",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "composerIcon": "./assets/icon.svg",
+    "logo": "./assets/icon.svg",
+    "defaultPrompt": [
+      "打开渠道切换面板",
+      "添加一个自定义模型服务"
+    ]
+  },
+  "mcpServers": "./.mcp.json",
+  "skills": "./skills/"
+}

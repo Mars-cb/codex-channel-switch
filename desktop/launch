@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+base=$(dirname "$(readlink -f "$0")")
+app="$HOME/.local/opt/chatgpt/usr/lib/chatgpt"
+if [ "${CODEX_HOME:-$HOME/.codex}" != "$HOME/.codex" ] || ! python3.11 "$base/build.py" 2>"$base/build.log"; then
+  notify-send 'ChatGPT' '渠道扩展未加载，已使用原版客户端。' || :
+  exec "$app/codex-launcher" "$@"
+fi
+export LD_LIBRARY_PATH="$app/compat/openssl/lib:$app/compat/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export OPENSSL_MODULES="$app/compat/openssl/lib/ossl-modules"
+exec "$base/runtime/ChatGPT" "$@"

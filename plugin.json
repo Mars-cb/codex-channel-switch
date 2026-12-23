@@ -1,0 +1,25 @@
+{
+  "name": "channel-switch",
+  "version": "1.0.0",
+  "description": "在会话中选择模型服务商并配置兼容 Responses API 的自定义渠道。",
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "Codex 渠道切换",
+        "shortDescription": "切换已登录账户或自定义服务",
+        "category": "Developer Tools",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "defaultPrompt": [
+          "打开渠道切换面板",
+          "添加一个自定义模型服务"
+        ],
+        "composerIcon": "./assets/icon.svg",
+        "logo": "./assets/icon.svg"
+      }
+    }
+  }
+}

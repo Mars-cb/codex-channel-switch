@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.log
+*.lock
+desktop/runtime/
+desktop/original*
+*.asar
+*.deb
+.env*
+auth.json
+config.toml
