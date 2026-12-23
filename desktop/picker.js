@@ -22,7 +22,7 @@
       b.onmouseleave=()=>b.style.background='';
       b.onclick=action;dialog.append(b);
     }
-    for(const ch of channels)button(ch.name+'  ·  '+ch.id,()=>{
+    for(const ch of channels)button(ch.name+'  ·  '+ch.model+'  ·  '+ch.id,()=>{
       dialog.close();clear();next();
       pending=ch;
       const badge=document.createElement('button');
@@ -46,6 +46,6 @@
     };
   }
   window.__desktopChannels={choose,take(){
-    const id=pending?.id;clear();return id;
+    const channel=pending;clear();return channel;
   }};
 })();

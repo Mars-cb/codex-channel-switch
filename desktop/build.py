@@ -4,10 +4,20 @@ ROOT=Path(__file__).resolve().parent
 APP=Path.home()/'.local/opt/chatgpt/usr/lib/chatgpt'
 ASAR=APP/'resources/webview.asar'
 RUN=ROOT/'runtime'
+MODELS=Path.home()/'.codex/channel-switch.json'
 def sha(data):return hashlib.sha256(data).hexdigest()
 def channels():
     config=tomllib.loads((Path.home()/'.codex/config.toml').read_text())
-    return [{'id':'openai','name':'Codex 账户'}]+[{'id':key,'name':v.get('name') or key} for key,v in config.get('model_providers',{}).items() if key!='openai']
+    try:saved=json.loads(MODELS.read_text())
+    except (OSError,ValueError):saved={}
+    if not isinstance(saved,dict):saved={}
+    items=[{'id':'openai','name':'Codex 账户','model':config.get('model','')}]
+    for key,val in config.get('model_providers',{}).items():
+        if key=='openai':continue
+        model=saved.get(key) or (config.get('model','') if config.get('model_provider')==key else '')
+        if not model:raise RuntimeError('渠道 '+key+' 未配置默认模型；请打开渠道面板新增或选择一次。')
+        items.append({'id':key,'name':val.get('name') or key,'model':model})
+    return items
 def one(s,a,b):
     if s.count(a)!=1:raise RuntimeError('Unsupported desktop bundle: '+a[:45])
     return s.replace(a,b)
@@ -17,7 +27,7 @@ def patch_side(s,items):
     return picker+'\n'+s
 def patch_start(s):
     s=one(s,'try{if(null==C&&(e.cloudThreadPrototype||','const __channel=("local"===this.params.hostId&&"default"===d&&"user"===(e.threadSource??"user")&&"default"===c&&!s.ephemeral&&!e.sideConversation)?window.__desktopChannels?.take():null;try{if(!__channel&&null==C&&(e.cloudThreadPrototype||')
-    s=one(s,'let r={...A.options,onOutcomeUnknown:n};w=', '''if(__channel){if(A.method!=="thread/start")throw Error("当前会话不支持指定渠道");A.request={...A.request,modelProvider:__channel,allowProviderModelFallback:false}}let r={...A.options,onOutcomeUnknown:n};w=''')
+    s=one(s,'let r={...A.options,onOutcomeUnknown:n};w=', '''if(__channel){if(A.method!=="thread/start"||!__channel.model)throw Error("当前会话不支持指定渠道或模型");A.request={...A.request,modelProvider:__channel.id,model:__channel.model,allowProviderModelFallback:false}}let r={...A.options,onOutcomeUnknown:n};w=''')
     return s
 def build():
     items=channels()

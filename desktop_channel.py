@@ -23,7 +23,7 @@ def is_desktop():
         return False
 
 
-def create(provider, cwd, title):
+def create(provider, cwd, title, model):
     # Use the desktop binary. Never write default provider or send a turn.
     with subprocess.Popen([str(BINARY), 'app-server'], cwd=str(HOME),
                           env=dict(os.environ, CODEX_HOME=str(HOME)),
@@ -51,8 +51,11 @@ def create(provider, cwd, title):
 
             request(1, 'initialize', clientInfo=dict(name='desktop_channels', version='1.0'))
             send(dict(method='initialized'))
-            result = request(2, 'thread/start', modelProvider=provider, cwd=str(cwd))
-            if result['modelProvider'] != provider or result['thread']['modelProvider'] != provider:
+            params = dict(modelProvider=provider, cwd=str(cwd))
+            if model: params['model'] = model
+            result = request(2, 'thread/start', **params)
+            if (result['modelProvider'] != provider or result['thread']['modelProvider'] != provider
+                    or (model and (result['model'] != model or result['thread']['model'] != model))):
                 raise ValueError('服务返回的渠道不匹配，已取消打开。')
             tid = str(uuid.UUID(result['thread']['id']))
             request(3, 'thread/name/set', threadId=tid, name=title)
@@ -68,14 +71,17 @@ def create(provider, cwd, title):
 
 def open_chat(args, providers):
     key = args.get('provider')
-    names = {entry['id']: entry['name'] for entry in providers}
-    if key not in names or not is_desktop():
+    entries = {entry['id']: entry for entry in providers}
+    if key not in entries or not is_desktop():
         raise ValueError('请在主客户端中重新选择已有渠道。')
+    model = str(args.get('model') or entries[key]['model'] or '').strip()
+    if not model:
+        raise ValueError('请先为该渠道设置模型。')
     cwd = Path(args.get('cwd', '').strip() or '~').expanduser()
     if not cwd.is_absolute() or not cwd.is_dir():
         raise ValueError('请输入已有项目的绝对路径。')
-    title = re.sub(r'[\x00-\x1f]', '', str(names[key]))[:80] + ' · 新会话'
-    tid = create(key, cwd.resolve(), title)
+    title = re.sub(r'[\x00-\x1f]', '', str(entries[key]['name']))[:80] + ' · 新会话'
+    tid = create(key, cwd.resolve(), title, model)
     url = 'codex://threads/' + tid
     try:
         subprocess.run(['xdg-open', url], check=True, timeout=3,

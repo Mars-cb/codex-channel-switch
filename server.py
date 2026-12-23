@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 ROOT=Path(__file__).parent
 CONFIG=Path(os.environ.get('CODEX_HOME') or (Path.home()/'.codex')).expanduser()/'config.toml'
+MODELS=CONFIG.parent/'channel-switch.json'
 URI='ui://channel-switch/panel.html'
 MIME='text/html;profile=mcp-app'
 
@@ -23,11 +24,29 @@ def save(text):
  finally:
   if os.path.exists(path):os.unlink(path)
 
+def models():
+ try:
+  data=json.loads(MODELS.read_text(encoding='utf-8'))
+  return data if isinstance(data,dict) and all(isinstance(k,str) and isinstance(v,str) for k,v in data.items()) else {}
+ except (OSError,ValueError):return {}
+
+def save_model(key,model):
+ data=models()
+ if data.get(key)==model:return
+ data[key]=model
+ fd,path=tempfile.mkstemp(prefix='.channel-models-',dir=str(MODELS.parent))
+ try:
+  os.fchmod(fd,0o600)
+  with os.fdopen(fd,'w',encoding='utf-8') as f:json.dump(data,f,ensure_ascii=False,sort_keys=True);f.write('\n');f.flush();os.fsync(f.fileno())
+  os.replace(path,MODELS)
+ finally:
+  if os.path.exists(path):os.unlink(path)
+
 def listing():
  _,cfg=load(); active=cfg.get('model_provider','openai'); current=cfg.get('model','')
- entries=[{'id':'openai','name':'已登录账户','model':current if active=='openai' else ''}]
+ saved=models(); entries=[{'id':'openai','name':'已登录账户','model':saved.get('openai') or (current if active=='openai' else '')}]
  for key,val in cfg.get('model_providers',{}).items():
-  entries.append({'id':key,'name':val.get('name',key),'model':current if active==key else '','base_url':val.get('base_url','')})
+  entries.append({'id':key,'name':val.get('name',key),'model':saved.get(key) or (current if active==key else ''),'base_url':val.get('base_url','')})
  return {'providers':entries,'active':active,'model':current}
 
 def choose(args):
@@ -39,7 +58,9 @@ def choose(args):
  for k,v in [('model',model),('model_provider',key)]:
   pat=r'(?m)^'+k+r'[ \t]*=[^\n]*$'; line=k+' = '+json.dumps(v,ensure_ascii=False)
   head=re.sub(pat,lambda _:line,head,count=1) if re.search(pat,head) else line+'\n'+head
- save(head+tail); return {'message':'渠道配置已保存。请在任务完成后手动重启客户端；登录凭据未修改。'}
+ old_cfg=load()[1]
+ if old_cfg.get('model_provider','openai')=='openai':save_model('openai',old_cfg.get('model',''))
+ save_model(key,model); save(head+tail); return {'message':'渠道配置已保存。请在任务完成后手动重启客户端；登录凭据未修改。'}
 
 def add(args):
  key=args.get('id','').strip(); name=args.get('name','').strip(); url=args.get('base_url','').strip(); env=args.get('env_key','').strip(); model=args.get('model','').strip()
@@ -52,14 +73,16 @@ def add(args):
  text,cfg=load()
  if key in cfg.get('model_providers',{}):raise ValueError('服务标识已存在。')
  block='\n[model_providers.'+key+']\n'+''.join(k+' = '+json.dumps(v,ensure_ascii=False)+'\n' for k,v in [('name',name),('base_url',url),('env_key',env),('wire_api','responses')])
- save(text.rstrip()+'\n'+block)
+ save_model(key,model); save(text.rstrip()+'\n'+block)
  return {'message':'服务已添加。请确保启动 Codex 的环境中存在该密钥环境变量，再选择服务并保存；支持 Responses API 才能使用。','provider':key,'model':model}
 
 def tool(name,args):
  try:
   if name=='channel_open_panel': data=listing()
   elif name=='channel_list':data=listing()
-  elif DESKTOP and name=='channel_new_chat':data=open_chat(args,listing()['providers'])
+  elif DESKTOP and name=='channel_new_chat':
+   data=open_chat(args,listing()['providers'])
+   if isinstance(args.get('model'),str) and args['model'].strip():save_model(args.get('provider',''),args['model'].strip())
   elif DESKTOP and name=='channel_select':raise ValueError('请在面板中选择渠道并新建会话。')
   elif name=='channel_select':data=choose(args)
   elif name=='channel_add':data=add(args)
@@ -81,7 +104,7 @@ def original_tools():
 def tools():
  result=original_tools()
  if DESKTOP:
-  new=definition('channel_new_chat','从桌面面板按渠道新建空会话。',{'provider':S,'cwd':S},('provider',))
+  new=definition('channel_new_chat','从桌面面板按渠道新建空会话。',{'provider':S,'cwd':S,'model':S},('provider',))
   new['_meta']['ui']['visibility']=['app']
   result=[entry for entry in result if entry['name']!='channel_select']+[new]
  return result
