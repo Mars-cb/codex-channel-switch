@@ -11,7 +11,13 @@ def channels():
     try:saved=json.loads(MODELS.read_text())
     except (OSError,ValueError):saved={}
     if not isinstance(saved,dict):saved={}
-    items=[{'id':'openai','name':'Codex 账户','model':config.get('model','')}]
+    account=saved.get('openai') or (config.get('model','') if config.get('model_provider','openai')=='openai' else '')
+    if not account:
+        try:
+            cache=json.loads((Path.home()/'.codex/models_cache.json').read_text())
+            account=next(m['slug'] for m in cache.get('models',[]) if m.get('visibility')=='list')
+        except (OSError,ValueError,StopIteration,KeyError,TypeError):account=''
+    items=[{'id':'openai','name':'Codex 账户','model':account}]
     for key,val in config.get('model_providers',{}).items():
         if key=='openai':continue
         model=saved.get(key) or (config.get('model','') if config.get('model_provider')==key else '')
@@ -31,6 +37,7 @@ def patch_side(s,items):
 def patch_start(s):
     s=one(s,'try{if(null==C&&(e.cloudThreadPrototype||','const __channel=("local"===this.params.hostId&&"default"===d&&"user"===(e.threadSource??"user")&&"default"===c&&!s.ephemeral&&!e.sideConversation)?window.__desktopChannels?.take():null;try{if(!__channel&&null==C&&(e.cloudThreadPrototype||')
     s=one(s,'let r={...A.options,onOutcomeUnknown:n};w=', '''if(__channel){if(A.method!=="thread/start"||!__channel.model)throw Error("当前会话不支持指定渠道或模型");A.request={...A.request,modelProvider:__channel.id,model:__channel.model,allowProviderModelFallback:false}}else if(A.method==="thread/start"){const providerId=A.request?.modelProvider??window.__desktopChannels?.defaultProviderId;const providerChannel=providerId==="openai"?null:window.__desktopChannels?.modelFor(providerId);if(providerChannel?.model)A.request={...A.request,modelProvider:providerChannel.id,model:providerChannel.model,allowProviderModelFallback:false}}let r={...A.options,onOutcomeUnknown:n};w=''')
+    s=one(s,'let{request:s,promise:u}=this.createRequest(e,t,n,i),c={', '''if("thread/start"===e){const providerId=t?.modelProvider??window.__desktopChannels?.defaultProviderId;const providerChannel=providerId==="openai"?null:window.__desktopChannels?.modelFor(providerId);if(providerChannel?.model)t={...t,modelProvider:providerChannel.id,model:providerChannel.model,allowProviderModelFallback:false}}let{request:s,promise:u}=this.createRequest(e,t,n,i),c={''')
     return s
 def build():
     items=channels()
