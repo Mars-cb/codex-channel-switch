@@ -34,6 +34,11 @@ def patch_side(s,items):
     picker=(ROOT/'picker.js').read_text().replace('__CHANNELS__',json.dumps(items,ensure_ascii=True)).replace('__DEFAULT_CHANNEL__',json.dumps(active(config),ensure_ascii=True))
     s=one(s,'t=()=>eX.j(w,{sidebarMode:_})','t=()=>window.__desktopChannels.choose(()=>eX.j(w,{sidebarMode:_}))')
     return picker+'\n'+s
+def install_proxy(resources):
+    target=resources/'codex'
+    if target.is_symlink() or target.exists():target.unlink()
+    target.write_text((ROOT/'codex_proxy.py').read_text().replace('__CODEX_ORIGINAL__',str(APP/'resources/codex')))
+    target.chmod(0o755)
 def patch_start(s):
     s=one(s,'try{if(null==C&&(e.cloudThreadPrototype||','const __channel=("local"===this.params.hostId&&"default"===d&&"user"===(e.threadSource??"user")&&"default"===c&&!s.ephemeral&&!e.sideConversation)?window.__desktopChannels?.take():null;try{if(!__channel&&null==C&&(e.cloudThreadPrototype||')
     s=one(s,'let r={...A.options,onOutcomeUnknown:n};w=', '''if(__channel){if(A.method!=="thread/start"||!__channel.model)throw Error("当前会话不支持指定渠道或模型");A.request={...A.request,modelProvider:__channel.id,model:__channel.model,allowProviderModelFallback:false}}else if(A.method==="thread/start"){const providerId=A.request?.modelProvider??window.__desktopChannels?.defaultProviderId;const providerChannel=providerId==="openai"?null:window.__desktopChannels?.modelFor(providerId);if(providerChannel?.model)A.request={...A.request,modelProvider:providerChannel.id,model:providerChannel.model,allowProviderModelFallback:false}}let r={...A.options,onOutcomeUnknown:n};w=''')
@@ -43,7 +48,7 @@ const c={''')
 def build():
     items=channels()
     source=ASAR.stat()
-    stamp=sha(str((source.st_ino,source.st_mtime_ns,source.st_size,items)).encode()+Path(__file__).read_bytes()+(ROOT/'picker.js').read_bytes())
+    stamp=sha(str((source.st_ino,source.st_mtime_ns,source.st_size,items)).encode()+Path(__file__).read_bytes()+(ROOT/'picker.js').read_bytes()+(ROOT/'codex_proxy.py').read_bytes())
     RUN.mkdir(exist_ok=True,mode=0o700)
     with (ROOT/'build.lock').open('w') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
@@ -53,6 +58,7 @@ def build():
                 if p.name in ('resources','webview.asar','app.asar','ChatGPT'):continue
                 link=dst/p.name
                 if not link.is_symlink() and not link.exists():link.symlink_to(p)
+        install_proxy(resources)
         if (RUN/'stamp').exists() and (RUN/'stamp').read_text()==stamp and (resources/'webview.asar').exists() and (RUN/'ChatGPT').exists():return
         with ASAR.open('rb') as f:
             _,old,_,n=struct.unpack('<4I',f.read(16));header=json.loads(f.read(n));base=8+old
