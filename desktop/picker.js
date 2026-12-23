@@ -1,5 +1,6 @@
 ;(()=>{
   const channels=__CHANNELS__;
+  const defaultProviderId=__DEFAULT_CHANNEL__;
   let pending=null, dialog=null;
   function clear(){
     pending=null;
@@ -47,5 +48,7 @@
   }
   window.__desktopChannels={choose,take(){
     const channel=pending;clear();return channel;
-  }};
+  },modelFor(id){
+    return channels.find(ch=>ch.id===id);
+  },defaultProviderId};
 })();

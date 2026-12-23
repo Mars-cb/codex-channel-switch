@@ -18,16 +18,19 @@ def channels():
         if not model:raise RuntimeError('渠道 '+key+' 未配置默认模型；请打开渠道面板新增或选择一次。')
         items.append({'id':key,'name':val.get('name') or key,'model':model})
     return items
+def active(config):
+    return config.get('model_provider','openai')
 def one(s,a,b):
     if s.count(a)!=1:raise RuntimeError('Unsupported desktop bundle: '+a[:45])
     return s.replace(a,b)
 def patch_side(s,items):
-    picker=(ROOT/'picker.js').read_text().replace('__CHANNELS__',json.dumps(items,ensure_ascii=True))
+    config=tomllib.loads((Path.home()/'.codex/config.toml').read_text())
+    picker=(ROOT/'picker.js').read_text().replace('__CHANNELS__',json.dumps(items,ensure_ascii=True)).replace('__DEFAULT_CHANNEL__',json.dumps(active(config),ensure_ascii=True))
     s=one(s,'t=()=>eX.j(w,{sidebarMode:_})','t=()=>window.__desktopChannels.choose(()=>eX.j(w,{sidebarMode:_}))')
     return picker+'\n'+s
 def patch_start(s):
     s=one(s,'try{if(null==C&&(e.cloudThreadPrototype||','const __channel=("local"===this.params.hostId&&"default"===d&&"user"===(e.threadSource??"user")&&"default"===c&&!s.ephemeral&&!e.sideConversation)?window.__desktopChannels?.take():null;try{if(!__channel&&null==C&&(e.cloudThreadPrototype||')
-    s=one(s,'let r={...A.options,onOutcomeUnknown:n};w=', '''if(__channel){if(A.method!=="thread/start"||!__channel.model)throw Error("当前会话不支持指定渠道或模型");A.request={...A.request,modelProvider:__channel.id,model:__channel.model,allowProviderModelFallback:false}}let r={...A.options,onOutcomeUnknown:n};w=''')
+    s=one(s,'let r={...A.options,onOutcomeUnknown:n};w=', '''if(__channel){if(A.method!=="thread/start"||!__channel.model)throw Error("当前会话不支持指定渠道或模型");A.request={...A.request,modelProvider:__channel.id,model:__channel.model,allowProviderModelFallback:false}}else if(A.method==="thread/start"){const providerId=A.request?.modelProvider??window.__desktopChannels?.defaultProviderId;const providerChannel=providerId==="openai"?null:window.__desktopChannels?.modelFor(providerId);if(providerChannel?.model)A.request={...A.request,modelProvider:providerChannel.id,model:providerChannel.model,allowProviderModelFallback:false}}let r={...A.options,onOutcomeUnknown:n};w=''')
     return s
 def build():
     items=channels()
