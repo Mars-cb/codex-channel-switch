@@ -22,6 +22,7 @@ with runtime.open('rb') as source:
     local = chunk('122011')
     assert 'desktop-channel-badge' not in sidebar
     start = chunk('509236')
+    composer = chunk('647747')
 
 def between(text, left, right):
     return text.split(left,1)[1].split(right,1)[0]
@@ -51,3 +52,34 @@ for(const model of ['account-model','relay-model']){
 script=script.replace('DRAFT',draft).replace('PICKER',picker)
 subprocess.run([node], input=script,text=True,check=True)
 print('desktop bundle tests passed')
+
+assert 'channelSummary=n("Utac").H' in composer
+assert 'channelThread=i.N(l.W(ib==null?null:channelSummary,ib))' in composer
+assert 'channelRelay:e.channelRelay' in composer
+assert 'mergedHomeUsage:e.channelRelay?null:nZ.P(G,z)' in composer
+assert 'showLunaReserveNotice:!e.channelRelay&&R.showLunaReserveNotice' in composer
+assert 'channelRelay,providerUsageNotice:cW' in composer
+assert 'sendBlocked:H||f?.reached===!0' in composer
+relay=between(composer,'channelRelay=m.useSyncExternalStore(',');oM[146]')
+rate=between(composer,'accountRate=q.y(eT.Q),',',S=h??null')
+reasons=between(composer,'t_=[sL&&"creating-page",',',null!=aV')
+test="""
+const assert=require('node:assert/strict'),window={};
+PICKER_CODE
+const api=window.__desktopChannels,ix='local',rn='local',oA={value:{}},lM='thread';
+const o1='usage-limit,reserve-limit,read-only-ssh-chat',q={y:()=>true},n6={},accountRate={};
+for(const [modelProvider,expected] of [['relay',true],['openai',false],[undefined,false]]){
+ const channelThread={modelProvider},channelRelay=((subscribe,read)=>read())(RELAY);
+ assert.equal(channelRelay,expected);
+ const e={channelRelay},RATE;
+ assert.equal(C,!expected);
+ assert.equal(I,expected?null:accountRate);
+ const cW={reached:true};
+ assert.deepEqual([REASONS],[expected?'read-only-ssh-chat':o1,'provider-limit']);
+}
+"""
+stub=Path(__file__).with_name('picker.js').read_text().replace('__CHANNELS__',
+    '[{"id":"openai","model":"same"},{"id":"relay","model":"same"}]')
+test=test.replace('PICKER_CODE',stub).replace('RELAY',relay).replace('RATE',rate).replace('REASONS',reasons)
+subprocess.run([node],input=test,text=True,check=True)
+print('provider quota isolation passed')

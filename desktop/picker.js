@@ -47,6 +47,19 @@
     },
     draft(id){return drafts.get(id)},
     home(){return drafts.get(homeId)},
+    relay(scope,host,thread,provider){
+      if(host!=='local')return false;
+      if(thread==null){
+        if(scope.placement==='side'||scope.conversationId!=null)return false;
+        const choice=drafts.get(scope.clientThreadId)??(scope.kind==='new'&&scope.entrypoint==='home'?this.home():null);
+        provider=choice?.id;
+      }
+      return !!provider&&provider!=='openai'&&channels.some(c=>c.id===provider);
+    },
+    reasons(value,relay){
+      if(!relay||!value)return value;
+      return value.split(',').filter(r=>r!=='usage-limit'&&r!=='reserve-limit').join(',');
+    },
     customModel(model){return channels.some(c=>c.id!=="openai"&&c.model===model)},
     select(id){choose(()=>this.bind(id??homeId))},
     apply(id,params,host){

@@ -16,6 +16,14 @@ for(const [i,id] of ['openai','relay1','relay2'].entries()){
  assert.equal(api.current(),null);
  assert.equal(api.draft(i).id,id);
 }
+for(const id of [0,1,2]){
+ const scope={kind:"local",clientThreadId:id};
+ assert.equal(api.relay(scope,"local",null),id!==0);
+ assert(!api.relay(scope,"remote",null));
+ assert(!api.relay(scope,"local","other","openai"));
+ assert(!api.relay({...scope,placement:"side"},"local",null));
+}
+assert.equal(api.reasons("usage-limit,reserve-limit",true),"");
 const params={cwd:'/project',config:{other:true},collaborationMode:{settings:{model:'old'}}};
 assert.strictEqual(api.apply('existing',params,'local'),params);
 assert.throws(()=>api.apply(1,params,'remote'));

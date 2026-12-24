@@ -77,6 +77,29 @@ def patch_local_picker(s):
         return (0,l.jsx)(OriginalLocalPicker,props)
     }function OriginalLocalPicker({serviceTierDefaults:e,conversationId:t,hasThreadResumeFailed:n=!1,''')
 
+def patch_usage(s):
+    # Subscribe to the native thread summary, including after a reload.
+    s=one(s,'var eO=n("s4Y9")','var channelSummary=n("Utac").H,eO=n("s4Y9")')
+    marker='cW=i.L(l.W(eO.F,iI))'
+    s=one(s,marker,marker+''',
+        channelThread=i.N(l.W(ib==null?null:channelSummary,ib)),
+        channelRelay=m.useSyncExternalStore(cb=>{
+            window.addEventListener("desktop-channel-change",cb);
+            return ()=>window.removeEventListener("desktop-channel-change",cb)
+        },()=>rn==="local"&&!!window.__desktopChannels?.relay(oA.value,ix,lM,channelThread?.modelProvider))''')
+    s=one(s,'o1,cW?.reached&&"provider-limit"',
+        '(window.__desktopChannels?.reasons(o1,channelRelay)??o1),cW?.reached&&"provider-limit"')
+    s=one(s,'(aU,{providerUsageNotice:cW','(aU,{channelRelay,providerUsageNotice:cW')
+    # Keep both hooks unconditional. Only scope their results to account chats.
+    s=one(s,'I=q.y(eT.Q),C=q.y(n6.U)',
+        'accountRate=q.y(eT.Q),accountBlocked=q.y(n6.U),I=e.channelRelay?null:accountRate,C=!e.channelRelay&&accountBlocked')
+    s=one(s,'mergedHomeUsage:nZ.P(G,z)',
+        'mergedHomeUsage:e.channelRelay?null:nZ.P(G,z)')
+    s=one(s,'showLunaReserveNotice:R.showLunaReserveNotice',
+        'showLunaReserveNotice:!e.channelRelay&&R.showLunaReserveNotice')
+    return one(s,'}({hostId:E.hostId,selectedModel:F})',
+        '}({hostId:E.hostId,selectedModel:F,channelRelay:e.channelRelay})')
+
 def build():
     items=channels()
     source=ASAR.stat()
@@ -96,7 +119,7 @@ def build():
             _,old,_,n=struct.unpack('<4I',f.read(16));header=json.loads(f.read(n));base=8+old
             files=header['files']['webview']['files']['assets']['files']['async']['files']
             patches=[]
-            for prefix,func in [('116919.',lambda s:patch_side(s,items)),('509236.',patch_start),('122011.',patch_local_picker)]:
+            for prefix,func in [('116919.',lambda s:patch_side(s,items)),('509236.',patch_start),('122011.',patch_local_picker),('647747.',patch_usage)]:
                 [v]=[v for k,v in files.items() if k.startswith(prefix) and k.endswith('.js')]
                 f.seek(base+int(v['offset']));data=f.read(v['size'])
                 assert sha(data)==v['integrity']['hash']
