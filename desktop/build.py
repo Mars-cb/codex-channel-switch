@@ -24,27 +24,48 @@ def channels():
         if not model:raise RuntimeError('渠道 '+key+' 未配置默认模型；请打开渠道面板新增或选择一次。')
         items.append({'id':key,'name':val.get('name') or key,'model':model})
     return items
-def active(config):
-    return config.get('model_provider','openai')
 def one(s,a,b):
     if s.count(a)!=1:raise RuntimeError('Unsupported desktop bundle: '+a[:45])
     return s.replace(a,b)
 def patch_side(s,items):
-    config=tomllib.loads((Path.home()/'.codex/config.toml').read_text())
-    picker=(ROOT/'picker.js').read_text().replace('__CHANNELS__',json.dumps(items,ensure_ascii=True)).replace('__DEFAULT_CHANNEL__',json.dumps(active(config),ensure_ascii=True))
+    picker=(ROOT/'picker.js').read_text().replace('__CHANNELS__',json.dumps(items,ensure_ascii=True)).replace('__DEFAULT_CHANNEL__',json.dumps('openai'))
     s=one(s,'t=()=>eX.j(w,{sidebarMode:_})','t=()=>window.__desktopChannels.choose(()=>eX.j(w,{sidebarMode:_}))')
     return picker+'\n'+s
-def install_proxy(resources):
+def install_proxy(resources,account):
     target=resources/'codex'
-    if target.is_symlink() or target.exists():target.unlink()
-    target.write_text((ROOT/'codex_proxy.py').read_text().replace('__CODEX_ORIGINAL__',str(APP/'resources/codex')))
-    target.chmod(0o755)
+    temp=resources/'codex.next'
+    temp.write_text((ROOT/'codex_proxy.py').read_text().replace('__CODEX_ORIGINAL__',str(APP/'resources/codex')).replace('FALLBACK = None','FALLBACK = '+repr(account)))
+    temp.chmod(0o755)
+    os.replace(temp,target)
 def patch_start(s):
     s=one(s,'try{if(null==C&&(e.cloudThreadPrototype||','const __channel=("local"===this.params.hostId&&"default"===d&&"user"===(e.threadSource??"user")&&"default"===c&&!s.ephemeral&&!e.sideConversation)?window.__desktopChannels?.take():null;try{if(!__channel&&null==C&&(e.cloudThreadPrototype||')
-    s=one(s,'let r={...A.options,onOutcomeUnknown:n};w=', '''if(__channel){if(A.method!=="thread/start"||!__channel.model)throw Error("当前会话不支持指定渠道或模型");A.request={...A.request,modelProvider:__channel.id,model:__channel.model,allowProviderModelFallback:false}}else if(A.method==="thread/start"){const providerId=A.request?.modelProvider??window.__desktopChannels?.defaultProviderId;const providerChannel=providerId==="openai"?null:window.__desktopChannels?.modelFor(providerId);if(providerChannel?.model)A.request={...A.request,modelProvider:providerChannel.id,model:providerChannel.model,allowProviderModelFallback:false}}let r={...A.options,onOutcomeUnknown:n};w=''')
-    s=one(s,'let{request:s,promise:u}=this.createRequest(e,t,n,i),c={', '''let{request:s,promise:u}=this.createRequest(e,t,n,i);if("thread/start"===e){const providerId=t?.modelProvider??window.__desktopChannels?.defaultProviderId;const providerChannel=providerId==="openai"?null:window.__desktopChannels?.modelFor(providerId);if(providerChannel?.model)t={...t,modelProvider:providerChannel.id,model:providerChannel.model,allowProviderModelFallback:false}}if("model/list"===e){const providerId=window.__desktopChannels?.selectedProvider?.()??t?.modelProvider??window.__desktopChannels?.defaultProviderId;const providerChannel=providerId==="openai"?null:window.__desktopChannels?.modelFor(providerId);if(providerChannel?.model)u=u.then(result=>{const first=Array.isArray(result?.data)?result.data[0]:null;if(!first)return result;return {...result,data:[{...first,id:providerChannel.model,model:providerChannel.model,displayName:providerChannel.model,description:"Provider default model",hidden:false,isDefault:true}],nextCursor:null}});}
-const c={''')
-    return s
+    marker='let r={...A.options,onOutcomeUnknown:n};w='
+    s=one(s,marker,'''if(__channel){
+        if(A.method!=="thread/start"||!__channel.model)throw Error("当前会话不支持指定渠道或模型");
+        A.request={...A.request,modelProvider:__channel.id,model:__channel.model,allowProviderModelFallback:false}
+    }'''+marker)
+    s=one(s,'conversationResponse:k,effectiveCwd:N','conversationResponse:k,channelChoice:__channel,effectiveCwd:N')
+    s=one(s,'conversationResponse:el,effectiveCwd:es','conversationResponse:el,channelChoice:__choice,effectiveCwd:es')
+    marker='let ev=iq(el,W)'
+    return one(s,marker,'''if(__choice){
+        if(el.modelProvider!==__choice.id||el.model!==__choice.model)throw Error("渠道或模型不匹配，未发送消息");
+        if(F)F={...F,settings:{...F.settings,model:__choice.model}}
+    }'''+marker)
+
+def patch_picker(s):
+    marker='function lp(e){var l,t,s,c,f;'
+    return one(s,marker,'''function lp(e){
+        const channel=E.useSyncExternalStore(cb=>{
+            window.addEventListener("desktop-channel-change",cb);
+            return ()=>window.removeEventListener("desktop-channel-change",cb)
+        },()=>window.__desktopChannels?.current());
+        if(channel&&e.conversationId==null&&!e.isTppConversation)
+            return (0,n.jsx)("button",{type:"button",title:channel.name+" · 重新选择渠道",
+                className:"rounded-lg px-2 py-1 text-sm",children:channel.model,
+                onClick:()=>window.__desktopChannels.choose(()=>{})});
+        return (0,n.jsx)(DesktopOriginalPicker,e)
+    }function DesktopOriginalPicker(e){var l,t,s,c,f;''')
+
 def build():
     items=channels()
     source=ASAR.stat()
@@ -58,13 +79,13 @@ def build():
                 if p.name in ('resources','webview.asar','app.asar','ChatGPT'):continue
                 link=dst/p.name
                 if not link.is_symlink() and not link.exists():link.symlink_to(p)
-        install_proxy(resources)
+        install_proxy(resources,items[0]['model'])
         if (RUN/'stamp').exists() and (RUN/'stamp').read_text()==stamp and (resources/'webview.asar').exists() and (RUN/'ChatGPT').exists():return
         with ASAR.open('rb') as f:
             _,old,_,n=struct.unpack('<4I',f.read(16));header=json.loads(f.read(n));base=8+old
             files=header['files']['webview']['files']['assets']['files']['async']['files']
             patches=[]
-            for prefix,func in [('116919.',lambda s:patch_side(s,items)),('509236.',patch_start)]:
+            for prefix,func in [('116919.',lambda s:patch_side(s,items)),('509236.',patch_start),('369764.',patch_picker)]:
                 [v]=[v for k,v in files.items() if k.startswith(prefix) and k.endswith('.js')]
                 f.seek(base+int(v['offset']));data=f.read(v['size'])
                 assert sha(data)==v['integrity']['hash']

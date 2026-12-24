@@ -3,10 +3,13 @@
   const defaultProviderId=__DEFAULT_CHANNEL__;
   let selectedProviderId=defaultProviderId;
   let pending=null, dialog=null;
+  function changed(){window.dispatchEvent(new Event("desktop-channel-change"))}
   function clear(){
+    const notify=!!pending;
     pending=null;
     selectedProviderId=defaultProviderId;
     document.getElementById('desktop-channel-badge')?.remove();
+    if(notify)changed();
   }
   function choose(next){
     if(dialog?.open)return;
@@ -26,12 +29,15 @@
       b.onclick=action;dialog.append(b);
     }
     for(const ch of channels)button(ch.name+'  ·  '+ch.model+'  ·  '+ch.id,()=>{
-      dialog.close();clear();next();
+      dialog.close();clear();
       pending=ch;
       selectedProviderId=ch.id;
+      try{next()}catch(error){clear();throw error}
+      if(!pending)return;
+      changed();
       const badge=document.createElement('button');
       badge.id='desktop-channel-badge';
-      badge.textContent='本次新聊天 · '+ch.name+'  ×';
+      badge.textContent='本次新聊天 · '+ch.name+' · '+ch.model+'  ×';
       badge.title='取消选择，恢复默认渠道';
       badge.style.cssText='position:fixed;top:46px;right:20px;z-index:2147483600;background:Canvas;color:CanvasText;border:1px solid #8885;border-radius:16px;padding:5px 12px;box-shadow:0 2px 10px #0001;cursor:pointer;max-width:45vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;-webkit-app-region:no-drag';
       badge.onclick=clear;document.body.append(badge);
@@ -49,7 +55,7 @@
       return result;
     };
   }
-  window.__desktopChannels={choose,take(){
+  window.__desktopChannels={choose,current:()=>pending,take(){
     const channel=pending;clear();return channel;
   },selectedProvider(){
     return selectedProviderId;

@@ -18,7 +18,7 @@ python3.11 "$dest/build.py"
 
 使用 Bash 执行上述命令。将用户级 chatgpt.desktop 的 Exec 设置为该 launch 的绝对路径并保留 %U 参数。完全退出后从桌面图标启动，点击「新聊天」选择渠道。只在本地 Codex 模式使用，发送前确认模型和渠道标签。选择中转服务意味着该服务将接收本次会话内容。
 
-扩展会为每个渠道保存默认模型，并在新建会话请求中同时指定服务商和模型。桌面启动器会在本地 Codex app-server 前加一层 JSON-RPC 修正器，确保自定义渠道的模型列表和推理测试使用自己的模型；它不转发网络流量。配置保存在 `~/.codex/channel-switch.json`，不包含密钥。扩展根据客户端内部代码生成本地运行副本，不改原包。升级可能导致匹配失败，回退到原版时请检查默认渠道。卸载时先恢复启动入口。详见 [桌面说明](desktop/README.md)。
+扩展会为每个渠道保存默认模型，并在新建会话请求中同时指定服务商和模型。桌面服务以账户模式启动，保留原生模型列表和工作区信息。渠道选择只用于本次本地新聊天。配置保存在 `~/.codex/channel-switch.json`，不包含密钥。扩展根据客户端内部代码生成本地运行副本，不改原包。升级可能导致匹配失败，回退到原版时请检查默认渠道。卸载时先恢复启动入口。详见 [桌面说明](desktop/README.md)。
 
 ## 可选 MCP 面板
 
@@ -26,4 +26,4 @@ python3.11 "$dest/build.py"
 
 ## 测试
 
-使用 Node.js 22 或更高版本运行 `node desktop/test.js`，使用 Python 3.11 运行 `python3.11 desktop/test_proxy.py`。测试覆盖弹窗选择、取消、重复点击、导航清理，以及自定义渠道在 `thread/start`、`model/list` 中使用自己的默认模型，不调用真实模型。
+使用 Node.js 22 或更高版本运行 `node desktop/test.js`，使用 Python 3.11 运行 `python3.11 desktop/test_proxy.py`。测试覆盖弹窗选择、取消、重复点击、导航清理，以及桌面启动参数与 CLI 配置的隔离，不调用真实模型。
