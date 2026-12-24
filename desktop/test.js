@@ -62,17 +62,17 @@ async function quotas(){
  const dispose=view.quotaRef(scope,rpc)(root);
  try{
    await new Promise(resolve=>setImmediate(resolve));
-   assert.equal(reads.length,3);
+   assert.deepEqual(reads,['desktop_account_2','desktop_account_3']);
    emit(['rate-limit-status','image-generation','model',123]);
    emit(['unrelated']);
-   assert.equal(reads.length,3);
+   assert.deepEqual(reads,['desktop_account_2','desktop_account_3']);
    emit(['rate-limit-status','user','account']);
    emit(['rate-limit-status']);
    await new Promise(resolve=>setImmediate(resolve));
-   assert.equal(reads.length,6);
+   assert.equal(reads.length,4);assert(!reads.includes('openai'));
    view.updateActive({},'local','thread','desktop_account_2');
    assert.match(text(root),/codex2 · 当前.*83%.*重置.*0%/);
-   assert.match(text(root),/额度请求失败/);
+   assert(!text(root).includes('额度请求失败'));assert.match(text(root),/副账号额度/);
    assert.match(text(root),/按量计费/);
    assert.match(view.exhausted('desktop_account_2'),/codex2.*每周额度已用尽/);
    assert.equal(view.exhausted('openai'),'');

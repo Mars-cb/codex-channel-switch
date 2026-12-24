@@ -25,6 +25,8 @@ with runtime.open('rb') as source:
     composer = chunk('647747')
     for part in ['953660','494065']:
         assert 'ref:window.__desktopChannels?.quotaRef' in chunk(part)
+    assert 'children:[S,\n        (0,t.jsx)("div",{ref:window.__desktopChannels?.quotaRef(U,quotaRpc)' in chunk('953660')
+    assert 'children:[nb,\n        (0,l.jsx)("div",{ref:window.__desktopChannels?.quotaRef(eV,quotaRpc)' in chunk('494065')
     assert 'quotaRef(U,quotaRpc)' in chunk('953660')
     assert 'quotaRef(eV,quotaRpc)' in chunk('494065')
     assert '__desktopQuotaRead' not in start

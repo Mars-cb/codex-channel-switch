@@ -67,16 +67,17 @@
     parent.append(el);
     return el;
   }
+  const secondary=accounts.filter(account=>account.account&&account.id!=='openai');
   function renderQuota(root){
     root.replaceChildren();
-    root.style.cssText='padding:8px 10px;min-width:222px;max-height:56vh;overflow:auto;font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums';
-    const title=textNode(root,'div','剩余额度','display:flex;align-items:center;justify-content:space-between;font-weight:600;margin-bottom:5px');
-    const refresh=textNode(title,'button','刷新','cursor:pointer;font-size:12px;font-weight:400');
+    root.style.cssText='padding:8px 10px;min-width:222px;max-height:32vh;overflow:auto;font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums';
+    const title=textNode(root,'div','副账号额度','display:flex;align-items:center;justify-content:space-between;font-weight:600;margin-bottom:5px');
+    const refresh=textNode(title,'button','刷新副账号','cursor:pointer;font-size:12px;font-weight:400');
     refresh.type='button';
     refresh.onclick=e=>{e.stopPropagation();loadQuota(mounted.get(root))};
     if(active&&!accounts.includes(active))
       textNode(root,'div','当前中转 · '+active.name,'padding:6px 0;color:var(--color-text-primary);overflow-wrap:anywhere');
-    for(const account of accounts){
+    for(const account of secondary){
       const row=textNode(root,'div','','padding:5px 8px;margin:4px 0;border:1px solid transparent;border-radius:9px');
       if(active===account){
         row.style.background='rgba(16,163,127,.10)';
@@ -151,7 +152,7 @@
     }finally{clearTimeout(timer)}
   }
   function loadQuota(client,only){
-    for(const {id} of accounts){
+    for(const {id} of secondary){
       if(only&&only!==id)continue;
       const state=snapshots.get(id);
       if(state?.loading)continue;

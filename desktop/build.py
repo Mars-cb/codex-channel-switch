@@ -62,15 +62,15 @@ def patch_quota_menu(s):
     s=one(s,'h=i("K9HU"),p=i("SzJc")','h=i("K9HU"),quotaRpc=i("tR6j"),p=i("SzJc")')
     marker='onCloseAutoFocus:q,triggerButton:M,children:S'
     return one(s,marker,'''onCloseAutoFocus:q,triggerButton:M,
-        children:window.__desktopChannels?.multi?(0,t.jsxs)(t.Fragment,{children:[
-        (0,t.jsx)("div",{ref:window.__desktopChannels?.quotaRef(U,quotaRpc)}),
-        (0,t.jsx)("button",{type:"button",className:"px-3 py-2 text-xs",onClick:N,children:"管理主账号用量"})]}):S''')
+        children:window.__desktopChannels?.multi?(0,t.jsxs)(t.Fragment,{children:[S,
+        (0,t.jsx)("div",{ref:window.__desktopChannels?.quotaRef(U,quotaRpc)})]}):S''')
 
 def patch_profile(s):
     s=one(s,'$=n("K9HU"),Q=n("RNdF")','$=n("K9HU"),quotaRpc=n("tR6j"),Q=n("RNdF")')
     marker='let nb=ez,n_=eJ?null:nb,'
     return one(s,marker,'''let nb=ez,n_=eJ?null:window.__desktopChannels?.multi?
-        (0,l.jsx)("div",{ref:window.__desktopChannels?.quotaRef(eV,quotaRpc)}):nb,''')
+        (0,l.jsxs)(l.Fragment,{children:[nb,
+        (0,l.jsx)("div",{ref:window.__desktopChannels?.quotaRef(eV,quotaRpc)})]}):nb,''')
 
 def patch_start(s):
     # The renderer owns the draft ID. Carry the choice over IPC in native config.
