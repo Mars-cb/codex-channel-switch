@@ -42,23 +42,39 @@ console.log('draft isolation passed');
 async function quotas(){
  const profiles=[{id:'openai',name:'codex'},{id:'desktop_account_2',name:'codex2',account:true},
    {id:'desktop_account_3',name:'codex3',account:true},{id:'relay',name:'Bridge'}];
- const context={document:{createElement:tag=>({...node(tag),style:{},replaceChildren(){this.children=[]}})},setInterval,clearInterval};
+ const context={document:{createElement:tag=>({...node(tag),style:{},replaceChildren(){this.children=[]}})},setInterval,clearInterval,setTimeout,clearTimeout};
  context.window=context;
- context.__desktopQuotaRead=async profile=>{
-   if(profile==='openai')throw Error('offline');
+ let offline=false;
+ const scope={};
+ const rpc={V(s,host){
+   assert.strictEqual(s,scope);assert.equal(host,'local');
+   return {async sendRequest(method,{desktopQuotaProfile:profile}){
+   assert.equal(method,'account/rateLimits/read');
+   if(offline||profile==='openai')throw Error('offline');
    if(profile==='desktop_account_3')return {profile,windows:[],metered:true};
    return {profile,windows:[{usedPercent:17,windowDurationMins:300,resetsAt:1900000000},{usedPercent:100,windowDurationMins:10080}]};
- };
+ }}}};
  vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'picker.js'),'utf8').replace('__CHANNELS__',JSON.stringify(profiles)),context);
  const view=context.__desktopChannels,root=context.document.createElement('div');
  const text=n=>(n.textContent||'')+n.children.map(text).join('');
- const dispose=view.quotaRef(root);
+ const dispose=view.quotaRef(scope,rpc)(root);
  try{
    await new Promise(resolve=>setImmediate(resolve));
    view.updateActive({},'local','thread','desktop_account_2');
    assert.match(text(root),/codex2 · 当前.*83%.*重置.*0%/);
-   assert.match(text(root),/暂时不可用/);
+   assert.match(text(root),/额度请求失败/);
    assert.match(text(root),/按量计费/);
+   assert.match(view.exhausted('desktop_account_2'),/codex2.*每周额度已用尽/);
+   assert.equal(view.exhausted('openai'),'');
+   assert.equal(view.exhausted('relay'),'');
+   offline=true;
+   root.children[0].children[0].onclick({stopPropagation(){}});
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.match(text(root),/上次数据.*83%/);
+   offline=false;
+   root.children[0].children[0].onclick({stopPropagation(){}});
+   await new Promise(resolve=>setImmediate(resolve));
+   assert(!text(root).includes('上次数据'));
    view.updateActive({},'local','thread','relay');
    assert.match(text(root),/当前中转 · Bridge/);
    assert(!text(root).includes('codex2 · 当前'));

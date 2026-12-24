@@ -64,7 +64,7 @@
     const title=textNode(root,'div','剩余额度','display:flex;align-items:center;justify-content:space-between;font-weight:600;margin-bottom:5px');
     const refresh=textNode(title,'button','刷新','cursor:pointer;font-size:12px;font-weight:400');
     refresh.type='button';
-    refresh.onclick=e=>{e.stopPropagation();loadQuota(true)};
+    refresh.onclick=e=>{e.stopPropagation();loadQuota(mounted.get(root),true)};
     if(active&&!accounts.includes(active))
       textNode(root,'div','当前中转 · '+active.name,'padding:6px 0;color:var(--color-text-primary);overflow-wrap:anywhere');
     for(const account of accounts){
@@ -76,8 +76,9 @@
       }
       textNode(row,'strong',account.name+(active===account?' · 当前':''),'font-size:13px');
       const state=snapshots.get(account.id);
+      if(state?.windows&&state.error)textNode(row,'div',state.error+' · 上次数据');
       if(!state?.windows){
-        textNode(row,'span',state?.error?'  暂时不可用':'  读取中…','opacity:.7');
+        textNode(row,'span',state?.error?'  '+state.error:'  读取中…','opacity:.7');
         continue;
       }
       if(state.metered&&!state.windows.length){
@@ -98,26 +99,69 @@
     }
   }
   function renderAll(){for(const root of mounted.keys())renderQuota(root)}
-  function loadQuota(force=false){
+  function exhausted(id){
+    const state=snapshots.get(id);
+    const hit=state?.windows?.find(w=>w.usedPercent>=100&&(!w.resetsAt||w.resetsAt*1000>Date.now()));
+    if(!hit)return '';
+    const period=hit.windowDurationMins===300?'5 小时':hit.windowDurationMins===10080?'每周':'当前周期';
+    return accounts.find(a=>a.id===id).name+' · '+period+'额度已用尽'+
+      (hit.resetsAt?'，'+new Date(hit.resetsAt*1000).toLocaleString('zh-CN')+' 重置':'')+
+      (state.error?'（上次数据）':'');
+  }
+  const listeners=new Set();
+  function watch(scope,rpc,id,notify){
+    if(!accounts.some(a=>a.account&&a.id===id))return;
+    const client=()=>rpc.V(scope,'local');
+    listeners.add(notify);
+    const refresh=()=>loadQuota(client,false,id);
+    refresh();
+    const timer=setInterval(refresh,10000);
+    return ()=>{listeners.delete(notify);clearInterval(timer)};
+  }
+  async function readQuota(client,id){
+    let timer;
+    try{
+      const response=await Promise.race([
+        client().sendRequest('account/rateLimits/read',{desktopQuotaProfile:id},{timeoutMs:75000}),
+        new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('timeout')),75000)})
+      ]);
+      if(response?.profile!==id||!Array.isArray(response.windows))return {error:'额度响应不匹配'};
+      return {windows:response.windows,metered:response.metered};
+    }catch(error){
+      return {error:/timeout|timed out/i.test(error?.message)?'请求超时':'额度请求失败'};
+    }finally{clearTimeout(timer)}
+  }
+  function loadQuota(client,force=false,only){
     for(const {id} of accounts){
+      if(only&&only!==id)continue;
       const state=snapshots.get(id);
-      if(state?.loading||(!force&&state&&Date.now()-state.time<60000))continue;
-      snapshots.set(id,{loading:true});
-      Promise.resolve().then(()=>window.__desktopQuotaRead(id)).then(result=>{
-        if(result?.profile!==id||!Array.isArray(result.windows))throw Error('Quota response mismatch');
-        snapshots.set(id,{windows:result.windows,metered:result.metered,time:Date.now()});
-      }).catch(()=>snapshots.set(id,{error:true,time:Date.now()})).finally(renderAll);
+      if(state?.loading||(!force&&state&&Date.now()-state.time<(state.error?10000:60000)))continue;
+      snapshots.set(id,{...state,loading:true});
+      readQuota(client,id).then(result=>{
+        snapshots.set(id,{...(result.error?state:null),...result,loading:false,time:Date.now()});
+        for(const notify of listeners)notify();
+        renderAll();
+      });
     }
     renderAll();
   }
-  function quotaRef(root){
-    if(!root||accounts.length<2)return;
-    const timer=setInterval(()=>{if(!document.hidden)loadQuota()},60000);
-    mounted.set(root,timer);
-    loadQuota();
-    return ()=>{clearInterval(timer);mounted.delete(root)};
+  // Use the menu's own RPC scope, even if the transport lives in another process.
+  const refs=new WeakMap();
+  function quotaRef(scope,rpc){
+    if(accounts.length<2)return;
+    if(!refs.has(scope)){
+      const client=()=>rpc.V(scope,'local');
+      refs.set(scope,root=>{
+        if(!root)return;
+        mounted.set(root,client);
+        const timer=setInterval(()=>{if(!document.hidden)loadQuota(client)},10000);
+        loadQuota(client);
+        return ()=>{clearInterval(timer);mounted.delete(root)};
+      });
+    }
+    return refs.get(scope);
   }
-  window.__desktopChannels={quotaRef,updateActive,choose,current:()=>pending,
+  window.__desktopChannels={watch,exhausted,multi:accounts.length>1,quotaRef,updateActive,choose,current:()=>pending,
     bind(id){
       if(!pending||id==null)return;
       homeId=id;
@@ -126,13 +170,17 @@
     },
     draft(id){return drafts.get(id)},
     home(){return drafts.get(homeId)},
-    relay(scope,host,thread,provider){
+    provider(scope,host,thread,provider){
       if(host!=='local')return false;
       if(thread==null){
         if(scope.placement==='side'||scope.conversationId!=null)return false;
         const choice=drafts.get(scope.clientThreadId)??(scope.kind==='new'&&scope.entrypoint==='home'?this.home():null);
         provider=choice?.id;
       }
+      return provider;
+    },
+    relay(...args){
+      const provider=this.provider(...args);
       return !!provider&&provider!=='openai'&&channels.some(c=>c.id===provider);
     },
     reasons(value,relay){

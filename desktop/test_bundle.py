@@ -25,7 +25,9 @@ with runtime.open('rb') as source:
     composer = chunk('647747')
     for part in ['953660','494065']:
         assert 'ref:window.__desktopChannels?.quotaRef' in chunk(part)
-    assert 'desktopQuotaProfile:profile' in start
+    assert 'quotaRef(U,quotaRpc)' in chunk('953660')
+    assert 'quotaRef(eV,quotaRpc)' in chunk('494065')
+    assert '__desktopQuotaRead' not in start
     assert 'updateActive(oA.value' in composer
 
 def between(text, left, right):
@@ -64,7 +66,7 @@ assert 'mergedHomeUsage:e.channelRelay?null:nZ.P(G,z)' in composer
 assert 'showLunaReserveNotice:!e.channelRelay&&R.showLunaReserveNotice' in composer
 assert 'channelRelay,providerUsageNotice:cW' in composer
 assert 'sendBlocked:H||f?.reached===!0' in composer
-relay=between(composer,'channelRelay=m.useSyncExternalStore(',');\n        m.useEffect')
+relay=between(composer,'channelRelay=m.useSyncExternalStore(',');\n        const quotaId')
 rate=between(composer,'accountRate=q.y(eT.Q),',',S=h??null')
 reasons=between(composer,'t_=[sL&&"creating-page",',',null!=aV')
 test="""

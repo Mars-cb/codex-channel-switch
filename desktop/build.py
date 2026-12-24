@@ -54,25 +54,20 @@ def install_proxy(resources,account,accounts):
     temp.chmod(0o755)
     os.replace(temp,target)
 def patch_quota_menu(s):
+    s=one(s,'h=i("K9HU"),p=i("SzJc")','h=i("K9HU"),quotaRpc=i("tR6j"),p=i("SzJc")')
     marker='onCloseAutoFocus:q,triggerButton:M,children:S'
     return one(s,marker,'''onCloseAutoFocus:q,triggerButton:M,
-        children:(0,t.jsxs)(t.Fragment,{children:[
-        (0,t.jsx)("div",{ref:window.__desktopChannels?.quotaRef}),
-        (0,t.jsx)("div",{className:"px-3 text-xs text-tertiary",children:"主账号 · codex"}),S]})''')
+        children:window.__desktopChannels?.multi?(0,t.jsxs)(t.Fragment,{children:[
+        (0,t.jsx)("div",{ref:window.__desktopChannels?.quotaRef(U,quotaRpc)}),
+        (0,t.jsx)("button",{type:"button",className:"px-3 py-2 text-xs",onClick:N,children:"管理主账号用量"})]}):S''')
 
 def patch_profile(s):
+    s=one(s,'$=n("K9HU"),Q=n("RNdF")','$=n("K9HU"),quotaRpc=n("tR6j"),Q=n("RNdF")')
     marker='let nb=ez,n_=eJ?null:nb,'
-    return one(s,marker,'''let nb=ez,n_=eJ?null:(0,l.jsxs)(l.Fragment,{children:[
-        (0,l.jsx)("div",{ref:window.__desktopChannels?.quotaRef}),
-        nb&&(0,l.jsx)("div",{className:"px-3 text-xs text-tertiary",children:"主账号 · codex"}),nb]}),''')
+    return one(s,marker,'''let nb=ez,n_=eJ?null:window.__desktopChannels?.multi?
+        (0,l.jsx)("div",{ref:window.__desktopChannels?.quotaRef(eV,quotaRpc)}):nb,''')
 
 def patch_start(s):
-    marker='async sendRequest(e,t,n,r){if(null==this.transport)'
-    s=one(s,marker,'''async sendRequest(e,t,n,r){
-        if(this.hostId==="local"&&this.transport&&typeof window!=="undefined")
-            window.__desktopQuotaRead=profile=>this.sendRequest("account/rateLimits/read",
-                {desktopQuotaProfile:profile},{timeoutMs:30000});
-        if(null==this.transport)''')
     # The renderer owns the draft ID. Carry the choice over IPC in native config.
     marker='function D(e,t,n){l.h(e,{kind:"chat",clientThreadId:e.get(x.R,C.L(e.get,t)),'
     s=one(s,marker,'''function D(e,t,n){const draftId=e.get(x.R,C.L(e.get,t));
@@ -116,11 +111,18 @@ def patch_usage(s):
         },()=>rn==="local"&&!!window.__desktopChannels?.relay(oA.value,ix,lM,channelThread?.modelProvider))''')
     marker=';oM[146]!==il'
     s=one(s,marker,''';
+        const quotaId=channelRelay?window.__desktopChannels.provider(oA.value,ix,lM,channelThread?.modelProvider):null;
+        const quotaNotice=m.useSyncExternalStore(
+            cb=>window.__desktopChannels?.watch(oA,sH,quotaId,cb)??(()=>{}),
+            ()=>window.__desktopChannels?.exhausted(quotaId)??"");
         m.useEffect(()=>{
             const sync=()=>window.__desktopChannels?.updateActive(oA.value,ix,lM,channelThread?.modelProvider);
             sync();window.addEventListener("desktop-channel-change",sync);
             return ()=>window.removeEventListener("desktop-channel-change",sync)
         },[oA,ix,lM,channelThread?.modelProvider])'''+marker)
+    s=one(s,'composerBanners:(0,o.jsx)(aU,{',
+        'composerBanners:(0,o.jsxs)(o.Fragment,{children:[quotaNotice&&(0,o.jsx)("div",{role:"status",className:"px-3 py-2 text-sm",children:quotaNotice}),(0,o.jsx)(aU,{')
+    s=one(s,'}}),windowsSandboxWarnings:tV,microMiniGame:', '}})]}),windowsSandboxWarnings:tV,microMiniGame:')
     s=one(s,'o1,cW?.reached&&"provider-limit"',
         '(window.__desktopChannels?.reasons(o1,channelRelay)??o1),cW?.reached&&"provider-limit"')
     s=one(s,'(aU,{providerUsageNotice:cW','(aU,{channelRelay,providerUsageNotice:cW')
