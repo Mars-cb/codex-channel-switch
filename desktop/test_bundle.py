@@ -20,7 +20,7 @@ with runtime.open('rb') as source:
 
     sidebar = chunk('116919')
     local = chunk('122011')
-    chunk('369764')
+    assert 'desktop-channel-badge' not in sidebar
     start = chunk('509236')
 
 def between(text, left, right):
@@ -28,15 +28,17 @@ def between(text, left, right):
 
 draft = between(sidebar,'let v=null==t?void 0:{chatGptProjectId:t,sidebarProjectChat:!0};','if(null==g&&"chatgpt"')
 picker = between(local,'function e3(props){','function OriginalLocalPicker')
-request = between(start,'if(__channel){\n        if(A.method','let r={...A.options,onOutcomeUnknown:n};w=')
-turn = between(start,'if(__choice){\n        if(el.modelProvider','let ev=iq(el,W)')
+assert 'eu=window.__desktopChannels?.apply(J,i,t)??i,ec,ed=' in start
+assert 'customModel(ng)' in local
+assert 'window.__desktopChannels?.bind(draftId)' in start
+assert 'window.__desktopChannels?.finish(J)' in start
 script = """
 const assert=require('node:assert/strict');
 for(const model of ['account-model','relay-model']){
  const choice={id:model,model};
- const window={__desktopChannels:{current:()=>choice}};
+ const window={__desktopChannels:{current:()=>choice,draft:id=>id===42?choice:null}};
  const l={startNewConversation:(_,opts)=>opts,jsx:(_,props)=>props};
- const y={useSyncExternalStore:(_,get)=>get()},i={g:()=>({value:{kind:'local'}})},eC={};
+ const y={useSyncExternalStore:(_,get)=>get()},i={g:()=>({value:{kind:'local',clientThreadId:42}})},eC={};
  const h={l(){}},g=null,e={};
  const draft=(()=>{DRAFT})();
  assert.equal(draft.codexAppMode,'codex');
@@ -44,19 +46,8 @@ for(const model of ['account-model','relay-model']){
  assert.equal(draft.activeProject,undefined);
  const picker=function(props){PICKER;
  assert.equal(picker({}).children,model);
- const __channel=choice,__choice=choice,A={method:'thread/start',request:{cwd:'/project',model:'stale'}};
- if(__channel){if(A.methodREQUEST
- assert.equal(A.request.modelProvider,choice.id);
- assert.equal(A.request.model,model);
- assert.equal(A.request.cwd,'/project');
- const el=A.request;
- let F={settings:{model:'stale',reasoning_effort:'medium'}};
- if(__choice){if(el.modelProviderTURN
- assert.equal(F.settings.model,model);
- assert.equal(F.settings.reasoning_effort,'medium');
-}
+ }
 """
-for key,value in [('DRAFT',draft),('PICKER',picker),('REQUEST',request),('TURN',turn)]:
-    script=script.replace(key,value)
+script=script.replace('DRAFT',draft).replace('PICKER',picker)
 subprocess.run([node], input=script,text=True,check=True)
 print('desktop bundle tests passed')

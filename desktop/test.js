@@ -10,14 +10,23 @@ vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'picker.js'),'
 let count=0;
 const api=ctx.__desktopChannels;
 for(const [i,id] of ['openai','relay1','relay2'].entries()){
- api.choose(()=>{assert.equal(api.current().id,id);count++});api.choose(()=>count++);
- assert.equal(body.length,1);
+ api.choose(()=>{api.bind(i);count++});api.choose(()=>count++);
  body[0].children[i+1].onclick();
- assert.equal(count,i+1);
- const channel=api.take();assert.equal(channel.id,id);assert.equal(channel.model,id+'-model');assert.equal(api.take(),undefined);
+ assert.equal(body.length,0);
+ assert.equal(api.current(),null);
+ assert.equal(api.draft(i).id,id);
 }
+const params={cwd:'/project',config:{other:true},collaborationMode:{settings:{model:'old'}}};
+assert.strictEqual(api.apply('existing',params,'local'),params);
+assert.throws(()=>api.apply(1,params,'remote'));
+for(const i of [2,0,1]){
+ const next=api.apply(i,params,'local');
+ assert.equal(!!next.skipAutoTitleGeneration,i!==0);
+ assert.equal(next.config.model_provider,api.draft(i).id);
+ assert.equal(next.collaborationMode.settings.model,api.draft(i).model);
+ assert.equal(next.cwd,'/project');assert(next.config.other);
+ api.finish(i);assert.equal(api.draft(i),undefined);
+}
+assert.equal(params.collaborationMode.settings.model,'old');
 api.choose(()=>count++);body[0].children.at(-1).onclick();assert.equal(count,3);
-api.choose(()=>count++);body[0].children[2].onclick();ctx.location.pathname='/local/test';ctx.history.pushState();assert.equal(api.take(),undefined);
-assert.equal(api.modelFor('relay2').model,'relay2-model');assert.equal(api.defaultProviderId,'openai');
-assert.equal(api.selectedProvider(),'openai');
-console.log('picker passed');
+console.log('draft isolation passed');

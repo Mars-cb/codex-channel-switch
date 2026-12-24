@@ -28,7 +28,7 @@ def one(s,a,b):
     if s.count(a)!=1:raise RuntimeError('Unsupported desktop bundle: '+a[:45])
     return s.replace(a,b)
 def patch_side(s,items):
-    picker=(ROOT/'picker.js').read_text().replace('__CHANNELS__',json.dumps(items,ensure_ascii=True)).replace('__DEFAULT_CHANNEL__',json.dumps('openai'))
+    picker=(ROOT/'picker.js').read_text().replace('__CHANNELS__',json.dumps(items,ensure_ascii=True))
     s=one(s,'t=()=>eX.j(w,{sidebarMode:_})','t=()=>window.__desktopChannels.choose(()=>eX.j(w,{sidebarMode:_}))')
     # Use the native local draft path without resetting the active project.
     marker='let v=null==t?void 0:{chatGptProjectId:t,sidebarProjectChat:!0};'
@@ -42,62 +42,38 @@ def patch_side(s,items):
 def install_proxy(resources,account):
     target=resources/'codex'
     temp=resources/'codex.next'
-    temp.write_text((ROOT/'codex_proxy.py').read_text().replace('__CODEX_ORIGINAL__',str(APP/'resources/codex')).replace('FALLBACK = None','FALLBACK = '+repr(account)))
+    temp.write_text((ROOT/'codex_proxy.py').read_text().replace('#!/usr/bin/env python3.11','#!'+sys.executable).replace('__CODEX_ORIGINAL__',str(APP/'resources/codex')).replace('FALLBACK = None','FALLBACK = '+repr(account)))
     temp.chmod(0o755)
     os.replace(temp,target)
 def patch_start(s):
-    # Snapshot the choice before the native draft transitions to a pending route.
-    marker='return Promise.race([(async()=>{var m;let{input:y,cwd:O,workspaceRoots:P'
-    s=one(s,marker,'const __draftChoice=window.__desktopChannels?.current();'+marker)
-    s=one(s,'threadCreation.createConversation(ee,a,','threadCreation.createConversation({...ee,__draftChoice},a,')
-    marker='async createConversation(e,t,n,r,i,a,o,l){'
-    s=one(s,marker,marker+'''const __channel=("local"===this.params.hostId&&
-        "default"===(e.threadStartKind??"default")&&"user"===(e.threadSource??"user")&&
-        "default"===(e.mode??"default")&&!e.sideConversation)?e.__draftChoice:null;
-        if(__channel&&window.__desktopChannels?.current()===__channel)window.__desktopChannels.take();
-        if(__channel&&e.collaborationMode)e={...e,collaborationMode:{...e.collaborationMode,
-            settings:{...e.collaborationMode.settings,model:__channel.model}}};
-    ''')
-    s=one(s,'try{if(null==C&&(e.cloudThreadPrototype||','try{if(!__channel&&null==C&&(e.cloudThreadPrototype||')
-    marker='let r={...A.options,onOutcomeUnknown:n};w='
-    s=one(s,marker,'''if(__channel){
-        if(A.method!=="thread/start"||!__channel.model)throw Error("当前会话不支持指定渠道或模型");
-        A.request={...A.request,modelProvider:__channel.id,model:__channel.model,allowProviderModelFallback:false}
-    }'''+marker)
-    s=one(s,'conversationResponse:k,effectiveCwd:N','conversationResponse:k,channelChoice:__channel,effectiveCwd:N')
-    s=one(s,'conversationResponse:el,effectiveCwd:es','conversationResponse:el,channelChoice:__choice,effectiveCwd:es')
-    marker='let ev=iq(el,W)'
-    return one(s,marker,'''if(__choice){
-        if(el.modelProvider!==__choice.id||el.model!==__choice.model)throw Error("渠道或模型不匹配，未发送消息");
-        if(F)F={...F,settings:{...F.settings,model:__choice.model}}
-    }'''+marker)
-
-def patch_picker(s):
-    marker='function lp(e){var l,t,s,c,f;'
-    return one(s,marker,'''function lp(e){
-        const channel=E.useSyncExternalStore(cb=>{
-            window.addEventListener("desktop-channel-change",cb);
-            return ()=>window.removeEventListener("desktop-channel-change",cb)
-        },()=>window.__desktopChannels?.current());
-        if(channel&&e.conversationId==null&&!e.isTppConversation)
-            return (0,n.jsx)("button",{type:"button",title:channel.name+" · 重新选择渠道",
-                className:"rounded-lg px-2 py-1 text-sm",children:channel.model,
-                onClick:()=>window.__desktopChannels.choose(()=>{})});
-        return (0,n.jsx)(DesktopOriginalPicker,e)
-    }function DesktopOriginalPicker(e){var l,t,s,c,f;''')
+    # The renderer owns the draft ID. Carry the choice over IPC in native config.
+    marker='function D(e,t,n){l.h(e,{kind:"chat",clientThreadId:e.get(x.R,C.L(e.get,t)),'
+    s=one(s,marker,'''function D(e,t,n){const draftId=e.get(x.R,C.L(e.get,t));
+        window.__desktopChannels?.bind(draftId);
+        l.h(e,{kind:"chat",clientThreadId:draftId,''')
+    s=one(s,'eu=i,ec,ed={mode:eu.mode','eu=window.__desktopChannels?.apply(J,i,t)??i,ec,ed={mode:eu.mode')
+    # Do not send relay prompts to the default account for automatic titles.
+    s=one(s,'C=g.C(e,u,{...i,hostId:t,resolvedConfig:H','C=g.C(e,u,{...eu,hostId:t,resolvedConfig:H')
+    marker='onSettled:async n=>{if(G=n,a?.onSettled?.(n),"created"===n.status){'
+    return one(s,marker,marker+'window.__desktopChannels?.finish(J);')
 
 def patch_local_picker(s):
+    marker='return tJ&&!l0?(0,l.jsx)(eD.T,{className:'
+    s=one(s,marker,'''if(null!=t&&window.__desktopChannels?.customModel(ng))
+        return (0,l.jsx)("span",{className:"px-2 text-sm",children:ng});
+    '''+marker)
     marker='function e3({serviceTierDefaults:e,conversationId:t,hasThreadResumeFailed:n=!1,'
     return one(s,marker,'''function e3(props){
+        const scope=i.g(eC.P).value;
         const choice=y.useSyncExternalStore(cb=>{
             window.addEventListener("desktop-channel-change",cb);
             return ()=>window.removeEventListener("desktop-channel-change",cb)
-        },()=>window.__desktopChannels?.current());
-        const scope=i.g(eC.P).value;
-        if(choice&&scope.kind==="local"&&scope.placement!=="side"&&props.conversationId==null)
+        },()=>props.conversationId!=null?null:
+            window.__desktopChannels?.draft(scope.clientThreadId)??(props.home?window.__desktopChannels?.home():null));
+        if(choice&&scope.placement!=="side"&&props.conversationId==null)
             return (0,l.jsx)("button",{type:"button",title:choice.name+" · 重新选择渠道",
                 className:"rounded-lg px-2 py-1 text-sm",children:choice.model,
-                onClick:()=>window.__desktopChannels.choose(()=>{})});
+                onClick:()=>window.__desktopChannels.select(props.home?undefined:scope.clientThreadId)});
         return (0,l.jsx)(OriginalLocalPicker,props)
     }function OriginalLocalPicker({serviceTierDefaults:e,conversationId:t,hasThreadResumeFailed:n=!1,''')
 
@@ -120,7 +96,7 @@ def build():
             _,old,_,n=struct.unpack('<4I',f.read(16));header=json.loads(f.read(n));base=8+old
             files=header['files']['webview']['files']['assets']['files']['async']['files']
             patches=[]
-            for prefix,func in [('116919.',lambda s:patch_side(s,items)),('509236.',patch_start),('369764.',patch_picker),('122011.',patch_local_picker)]:
+            for prefix,func in [('116919.',lambda s:patch_side(s,items)),('509236.',patch_start),('122011.',patch_local_picker)]:
                 [v]=[v for k,v in files.items() if k.startswith(prefix) and k.endswith('.js')]
                 f.seek(base+int(v['offset']));data=f.read(v['size'])
                 assert sha(data)==v['integrity']['hash']

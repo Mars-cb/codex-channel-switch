@@ -1,14 +1,14 @@
 ;(()=>{
   const channels=__CHANNELS__;
-  const defaultProviderId=__DEFAULT_CHANNEL__;
-  let selectedProviderId=defaultProviderId;
   let pending=null, dialog=null;
+  const drafts=new Map();
+  let homeId;
+  const threads=new Map();
   function changed(){window.dispatchEvent(new Event("desktop-channel-change"))}
   function clear(){
     const notify=!!pending;
     pending=null;
-    selectedProviderId=defaultProviderId;
-    document.getElementById('desktop-channel-badge')?.remove();
+
     if(notify)changed();
   }
   function choose(next){
@@ -31,35 +31,33 @@
     for(const ch of channels)button(ch.name+'  ·  '+ch.model+'  ·  '+ch.id,()=>{
       dialog.close();clear();
       pending=ch;
-      selectedProviderId=ch.id;
       try{next()}catch(error){clear();throw error}
-      if(!pending)return;
-      changed();
-      const badge=document.createElement('button');
-      badge.id='desktop-channel-badge';
-      badge.textContent='本次新聊天 · '+ch.name+' · '+ch.model+'  ×';
-      badge.title='取消选择，恢复默认渠道';
-      badge.style.cssText='position:fixed;top:46px;right:20px;z-index:2147483600;background:Canvas;color:CanvasText;border:1px solid #8885;border-radius:16px;padding:5px 12px;box-shadow:0 2px 10px #0001;cursor:pointer;max-width:45vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;-webkit-app-region:no-drag';
-      badge.onclick=clear;document.body.append(badge);
+      clear();
     });
     button('取消',()=>dialog.close());
     const node=dialog;node.onclose=()=>node.remove();
     document.body.append(node);node.showModal();
   }
-  window.addEventListener('popstate',clear);
-  for(const name of ['pushState','replaceState']){
-    const orig=history[name];
-    history[name]=function(...args){
-      const result=orig.apply(this,args);
-      if(pending && /\/(?:local|threads?|c|conversation)\//.test(location.pathname))clear();
-      return result;
-    };
-  }
-  window.__desktopChannels={choose,current:()=>pending,take(){
-    const channel=pending;clear();return channel;
-  },selectedProvider(){
-    return selectedProviderId;
-  },modelFor(id){
-    return channels.find(ch=>ch.id===id);
-  },defaultProviderId};
+  window.__desktopChannels={choose,current:()=>pending,
+    bind(id){
+      if(!pending||id==null)return;
+      homeId=id;
+      drafts.set(id,pending);
+      clear();
+    },
+    draft(id){return drafts.get(id)},
+    home(){return drafts.get(homeId)},
+    customModel(model){return channels.some(c=>c.id!=="openai"&&c.model===model)},
+    select(id){choose(()=>this.bind(id??homeId))},
+    apply(id,params,host){
+      const choice=drafts.get(id);
+      if(!choice)return params;
+      if(host!=='local'||params.sideConversation||(params.mode??'default')!=='default')
+        throw Error('所选渠道只支持本地新聊天，已停止发送。');
+      const mode=params.collaborationMode;
+      return {...params,...(choice.id==='openai'?{}:{skipAutoTitleGeneration:true}),config:{...params.config,model_provider:choice.id,model:choice.model},
+        ...(mode?{collaborationMode:{...mode,settings:{...mode.settings,model:choice.model}}}:{})};
+    },
+    finish(id){if(drafts.delete(id))changed()}
+  };
 })();
