@@ -1,6 +1,11 @@
 #!/usr/bin/env python3.11
 """Launch the desktop server in account mode without changing shared settings."""
 import json
+import queue
+import sqlite3
+import subprocess
+import threading
+import uuid
 import os
 import sys
 from pathlib import Path
@@ -24,5 +29,240 @@ def desktop_args(args):
     return [*args, *overrides]
 
 
+
+ACCOUNTS = {}
+PRIMARY = 'openai'
+
+
+def pump(stream, events, source):
+    try:
+        for line in stream:
+            events.put((source, json.loads(line)))
+    finally:
+        events.put((source, None))
+
+
+def send(stream, message):
+    stream.write(json.dumps(message, ensure_ascii=False, separators=(',', ':')).encode()+b'\n')
+    stream.flush()
+
+
+class Router:
+    """Keep login state in the original servers. Store only thread-to-profile IDs."""
+
+    def __init__(self, args, db):
+        self.args = args
+        self.db = db
+        db.execute('CREATE TABLE IF NOT EXISTS routes(thread TEXT PRIMARY KEY, profile TEXT NOT NULL)')
+        self.routes = dict(db.execute('SELECT thread,profile FROM routes'))
+        self.events = queue.Queue(maxsize=512)
+        self.children = {}
+        self.pending = {}
+        self.quota_reads = {}
+        self.approvals = {}
+        self.init = None
+        self.waiting = {}
+
+    def start(self, profile):
+        env = os.environ.copy()
+        args = desktop_args(self.args)
+        if profile != PRIMARY:
+            home = Path.home()/('.codex-account'+profile.removeprefix('desktop_account_'))
+            if profile not in ACCOUNTS or not (home/'auth.json').is_file():
+                raise FileNotFoundError('Account unavailable')
+            env['CODEX_HOME'] = str(home)
+            for key in ('OPENAI_API_KEY','CODEX_API_KEY','OPENAI_BASE_URL','CODEX_SESSION_ID','CODEX_THREAD_ID'):
+                env.pop(key, None)
+            args = [*self.args,'-c','model_provider="openai"','--forced-login-method','chatgpt']
+            if ACCOUNTS[profile]:
+                args += ['-c','model='+json.dumps(ACCOUNTS[profile])]
+        child = subprocess.Popen([str(ORIGINAL),*args],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+        self.children[profile] = child
+        threading.Thread(target=pump,args=(child.stdout,self.events,profile),daemon=True).start()
+        if profile != PRIMARY:
+            self.waiting[profile] = []
+            send(child.stdin,self.init)
+
+    def bind(self, profile, thread):
+        if not thread or profile == PRIMARY:
+            return
+        if thread not in self.routes:
+            with self.db:
+                self.db.execute('INSERT OR IGNORE INTO routes VALUES (?,?)',(thread,profile))
+                if self.db.execute('SELECT profile FROM routes WHERE thread=?',(thread,)).fetchone()[0] != profile:
+                    raise RuntimeError('Conflicting thread owner')
+            self.routes[thread] = profile
+        if self.routes[thread] != profile:
+            raise RuntimeError('Conflicting thread owner')
+
+    def emit(self, obj):
+        send(sys.stdout.buffer,obj)
+
+    def write(self, profile, obj):
+        if profile not in self.children:
+            self.start(profile)
+        if profile in self.waiting:
+            self.waiting[profile].append(obj)
+        else:
+            send(self.children[profile].stdin,obj)
+
+    def request(self, msg):
+        method = msg.get('method')
+        key = msg.get('id')
+        if not method:
+            owner, original = self.approvals.pop(key,(PRIMARY,key))
+            self.write(owner,{**msg,'id':original})
+            return
+        if method == 'initialize':
+            self.init = msg
+        p = msg.get('params') or {}
+        cfg = p.get('config') or {}
+        owner = self.routes.get(p.get('threadId') or p.get('conversationId'),PRIMARY)
+        if method == 'account/rateLimits/read' and 'desktopQuotaProfile' in p:
+            owner = p['desktopQuotaProfile']
+            if owner != PRIMARY and owner not in ACCOUNTS:
+                self.emit({'id':key,'error':{'code':-32602,'message':'Unknown quota profile'}})
+                return
+            self.quota_reads[key] = owner
+            p = {'excludeResetCreditDetails': True}
+            msg = {**msg,'params':p}
+        choice = cfg.get('model_provider') or p.get('modelProvider')
+        if method == 'thread/start' and choice in ACCOUNTS:
+            owner = choice
+        elif method == 'thread/start' and isinstance(choice,str) and choice.startswith('desktop_account_'):
+            self.emit({'id':key,'error':{'code':-32001,'message':'所选账户未配置，已停止发送。'}})
+            return
+        if owner != PRIMARY:
+            p = dict(p)
+            if 'modelProvider' in p:
+                p['modelProvider'] = PRIMARY
+            if cfg:
+                p['config'] = {**cfg,'model_provider':PRIMARY}
+            msg = {**msg,'params':p}
+        targets = {owner:msg}
+        if method == 'thread/list' and not p.get('cursor'):
+            for profile in set(self.routes.values()) & ACCOUNTS.keys():
+                ids = [k for k,v in self.routes.items() if v==profile]
+                if p.get('includedThreadIds') is not None:
+                    ids = [k for k in ids if k in p['includedThreadIds']]
+                if ids:
+                    targets[profile] = {**msg,'params':{**p,'includedThreadIds':ids[-100:]}}
+        if 'id' in msg:
+            self.pending[key] = (method,set(targets),{})
+        for profile,request in targets.items():
+            try:
+                self.write(profile,request)
+            except (OSError,ValueError):
+                self.failure(profile,key)
+
+    def failure(self,profile,key):
+        if key in self.pending:
+            self.reply(profile,{'id':key,'error':{'code':-32001,'message':'所选账户后端不可用，请检查登录状态。'}})
+
+    def reply(self,profile,msg):
+        key = msg['id']
+        if key not in self.pending:
+            return
+        method,remaining,parts = self.pending[key]
+        if profile not in remaining:
+            return
+        remaining.remove(profile)
+        parts[profile] = msg
+        result = msg.get('result')
+        if isinstance(result,dict) and profile != PRIMARY:
+            thread = result.get('thread')
+            if isinstance(thread,dict):
+                self.bind(profile,thread.get('id'))
+                thread['modelProvider'] = profile
+        if remaining:
+            return
+        del self.pending[key]
+        if key in self.quota_reads:
+            owner = self.quota_reads.pop(key)
+            if isinstance(result,dict):
+                snapshot = (result.get('rateLimitsByLimitId') or {}).get('codex') or result.get('rateLimits') or {}
+                windows = [snapshot.get(name) for name in ('primary','secondary')]
+                msg = {'id':key,'result':{'profile':owner,
+                    'metered':snapshot.get('planType')=='self_serve_business_usage_based',
+                    'windows':[
+                    {k:w.get(k) for k in ('usedPercent','windowDurationMins','resetsAt')}
+                    for w in windows if isinstance(w,dict)]}}
+        if method == 'thread/list' and 'result' not in parts[PRIMARY]:
+            self.emit(parts[PRIMARY])
+            return
+        if method == 'thread/list' and 'result' in parts[PRIMARY]:
+            msg = parts[PRIMARY]
+            base = msg['result']
+            for source,part in parts.items():
+                if source == PRIMARY or 'result' not in part:
+                    continue
+                for t in part['result']['data']:
+                    if self.routes.get(t['id']) == source:
+                        base['data'].append({**t,'modelProvider':source})
+            if len(parts)>1:
+                base['data'].sort(key=lambda t:t.get('updatedAt',0),reverse=True)
+        self.emit(msg)
+
+    def receive(self, profile, msg):
+        if profile in self.waiting and 'method' not in msg and msg.get('id') == self.init['id']:
+            queued = self.waiting.pop(profile)
+            if 'error' in msg:
+                self.children[profile].stdin.close()
+                for obj in queued:
+                    self.failure(profile,obj.get('id'))
+                return
+            self.write(profile,{'method':'initialized','params':{}})
+            for obj in queued:
+                self.write(profile,obj)
+            return
+        if 'method' not in msg:
+            self.reply(profile,msg)
+            return
+        if profile != PRIMARY:
+            p = msg.get('params') or {}
+            if not isinstance(p,dict):
+                p = {}
+            if msg['method']=='thread/started':
+                t = p['thread']
+                self.bind(profile,t['id'])
+                t['modelProvider'] = profile
+            if 'id' in msg:
+                key = 'profile-'+uuid.uuid4().hex
+                self.approvals[key] = (profile,msg['id'])
+                msg['id'] = key
+            elif not (p.get('threadId') or p.get('conversationId') or p.get('thread') or msg['method'].startswith('thread/')):
+                return
+        self.emit(msg)
+
+    def run(self):
+        self.start(PRIMARY)
+        threading.Thread(target=pump,args=(os.fdopen(os.dup(0),"rb"),self.events,None),daemon=True).start()
+        try:
+            while True:
+                profile,msg = self.events.get()
+                if msg is None:
+                    if profile in (None,PRIMARY):
+                        return
+                    self.children.pop(profile,None)
+                    self.waiting.pop(profile,None)
+                    for key,(_,targets,_) in list(self.pending.items()):
+                        if profile in targets:
+                            self.failure(profile,key)
+                elif profile is None:
+                    self.request(msg)
+                else:
+                    self.receive(profile,msg)
+        finally:
+            for child in self.children.values():
+                try:
+                    child.stdin.close()
+                except OSError:
+                    pass
+
+
 if __name__ == '__main__':
-    os.execv(str(ORIGINAL), [str(ORIGINAL), *desktop_args(sys.argv[1:])])
+    args = sys.argv[1:]
+    if not ACCOUNTS or 'app-server' not in args or any(x in args for x in ('--listen','daemon','proxy','generate-ts','generate-json-schema')):
+        os.execv(str(ORIGINAL), [str(ORIGINAL), *desktop_args(args)])
+    db = sqlite3.connect(Path(__file__).resolve().parents[1]/'channel-routes.sqlite')
+    Router(args,db).run()

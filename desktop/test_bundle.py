@@ -23,6 +23,10 @@ with runtime.open('rb') as source:
     assert 'desktop-channel-badge' not in sidebar
     start = chunk('509236')
     composer = chunk('647747')
+    for part in ['953660','494065']:
+        assert 'ref:window.__desktopChannels?.quotaRef' in chunk(part)
+    assert 'desktopQuotaProfile:profile' in start
+    assert 'updateActive(oA.value' in composer
 
 def between(text, left, right):
     return text.split(left,1)[1].split(right,1)[0]
@@ -60,7 +64,7 @@ assert 'mergedHomeUsage:e.channelRelay?null:nZ.P(G,z)' in composer
 assert 'showLunaReserveNotice:!e.channelRelay&&R.showLunaReserveNotice' in composer
 assert 'channelRelay,providerUsageNotice:cW' in composer
 assert 'sendBlocked:H||f?.reached===!0' in composer
-relay=between(composer,'channelRelay=m.useSyncExternalStore(',');oM[146]')
+relay=between(composer,'channelRelay=m.useSyncExternalStore(',');\n        m.useEffect')
 rate=between(composer,'accountRate=q.y(eT.Q),',',S=h??null')
 reasons=between(composer,'t_=[sL&&"creating-page",',',null!=aV')
 test="""

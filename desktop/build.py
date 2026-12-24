@@ -17,7 +17,15 @@ def channels():
             cache=json.loads((Path.home()/'.codex/models_cache.json').read_text())
             account=next(m['slug'] for m in cache.get('models',[]) if m.get('visibility')=='list')
         except (OSError,ValueError,StopIteration,KeyError,TypeError):account=''
-    items=[{'id':'openai','name':'Codex 账户','model':account}]
+    items=[{'id':'openai','name':'codex','model':account}]
+    for home in sorted(Path.home().glob('.codex-account[0-9]*')):
+        number=home.name.removeprefix('.codex-account')
+        if not number.isdecimal() or not (home/'auth.json').is_file():continue
+        key='desktop_account_'+number
+        if key in config.get('model_providers',{}):raise RuntimeError('Reserved channel: '+key)
+        try: model=tomllib.loads((home/'config.toml').read_text()).get('model')
+        except (OSError,ValueError): model=None
+        items.append(dict(id=key,name='codex'+number,model=model or account,account=True))
     for key,val in config.get('model_providers',{}).items():
         if key=='openai':continue
         model=saved.get(key) or (config.get('model','') if config.get('model_provider')==key else '')
@@ -39,13 +47,32 @@ def patch_side(s,items):
             codexAppMode:"codex",cloudEnvironmentSelection:"preserve"})
     }''')
     return picker+'\n'+s
-def install_proxy(resources,account):
+def install_proxy(resources,account,accounts):
     target=resources/'codex'
     temp=resources/'codex.next'
-    temp.write_text((ROOT/'codex_proxy.py').read_text().replace('#!/usr/bin/env python3.11','#!'+sys.executable).replace('__CODEX_ORIGINAL__',str(APP/'resources/codex')).replace('FALLBACK = None','FALLBACK = '+repr(account)))
+    temp.write_text((ROOT/'codex_proxy.py').read_text().replace('#!/usr/bin/env python3.11','#!'+sys.executable).replace('__CODEX_ORIGINAL__',str(APP/'resources/codex')).replace('ACCOUNTS = {}','ACCOUNTS = '+repr(accounts)).replace('FALLBACK = None','FALLBACK = '+repr(account)))
     temp.chmod(0o755)
     os.replace(temp,target)
+def patch_quota_menu(s):
+    marker='onCloseAutoFocus:q,triggerButton:M,children:S'
+    return one(s,marker,'''onCloseAutoFocus:q,triggerButton:M,
+        children:(0,t.jsxs)(t.Fragment,{children:[
+        (0,t.jsx)("div",{ref:window.__desktopChannels?.quotaRef}),
+        (0,t.jsx)("div",{className:"px-3 text-xs text-tertiary",children:"主账号 · codex"}),S]})''')
+
+def patch_profile(s):
+    marker='let nb=ez,n_=eJ?null:nb,'
+    return one(s,marker,'''let nb=ez,n_=eJ?null:(0,l.jsxs)(l.Fragment,{children:[
+        (0,l.jsx)("div",{ref:window.__desktopChannels?.quotaRef}),
+        nb&&(0,l.jsx)("div",{className:"px-3 text-xs text-tertiary",children:"主账号 · codex"}),nb]}),''')
+
 def patch_start(s):
+    marker='async sendRequest(e,t,n,r){if(null==this.transport)'
+    s=one(s,marker,'''async sendRequest(e,t,n,r){
+        if(this.hostId==="local"&&this.transport&&typeof window!=="undefined")
+            window.__desktopQuotaRead=profile=>this.sendRequest("account/rateLimits/read",
+                {desktopQuotaProfile:profile},{timeoutMs:30000});
+        if(null==this.transport)''')
     # The renderer owns the draft ID. Carry the choice over IPC in native config.
     marker='function D(e,t,n){l.h(e,{kind:"chat",clientThreadId:e.get(x.R,C.L(e.get,t)),'
     s=one(s,marker,'''function D(e,t,n){const draftId=e.get(x.R,C.L(e.get,t));
@@ -72,7 +99,7 @@ def patch_local_picker(s):
             window.__desktopChannels?.draft(scope.clientThreadId)??(props.home?window.__desktopChannels?.home():null));
         if(choice&&scope.placement!=="side"&&props.conversationId==null)
             return (0,l.jsx)("button",{type:"button",title:choice.name+" · 重新选择渠道",
-                className:"rounded-lg px-2 py-1 text-sm",children:choice.model,
+                className:"rounded-lg px-2 py-1 text-sm",children:choice.account?choice.name+" · "+choice.model:choice.model,
                 onClick:()=>window.__desktopChannels.select(props.home?undefined:scope.clientThreadId)});
         return (0,l.jsx)(OriginalLocalPicker,props)
     }function OriginalLocalPicker({serviceTierDefaults:e,conversationId:t,hasThreadResumeFailed:n=!1,''')
@@ -87,6 +114,13 @@ def patch_usage(s):
             window.addEventListener("desktop-channel-change",cb);
             return ()=>window.removeEventListener("desktop-channel-change",cb)
         },()=>rn==="local"&&!!window.__desktopChannels?.relay(oA.value,ix,lM,channelThread?.modelProvider))''')
+    marker=';oM[146]!==il'
+    s=one(s,marker,''';
+        m.useEffect(()=>{
+            const sync=()=>window.__desktopChannels?.updateActive(oA.value,ix,lM,channelThread?.modelProvider);
+            sync();window.addEventListener("desktop-channel-change",sync);
+            return ()=>window.removeEventListener("desktop-channel-change",sync)
+        },[oA,ix,lM,channelThread?.modelProvider])'''+marker)
     s=one(s,'o1,cW?.reached&&"provider-limit"',
         '(window.__desktopChannels?.reasons(o1,channelRelay)??o1),cW?.reached&&"provider-limit"')
     s=one(s,'(aU,{providerUsageNotice:cW','(aU,{channelRelay,providerUsageNotice:cW')
@@ -113,13 +147,13 @@ def build():
                 if p.name in ('resources','webview.asar','app.asar','ChatGPT'):continue
                 link=dst/p.name
                 if not link.is_symlink() and not link.exists():link.symlink_to(p)
-        install_proxy(resources,items[0]['model'])
+        install_proxy(resources,items[0]['model'],{c['id']:c['model'] for c in items if c.get('account')})
         if (RUN/'stamp').exists() and (RUN/'stamp').read_text()==stamp and (resources/'webview.asar').exists() and (RUN/'ChatGPT').exists():return
         with ASAR.open('rb') as f:
             _,old,_,n=struct.unpack('<4I',f.read(16));header=json.loads(f.read(n));base=8+old
             files=header['files']['webview']['files']['assets']['files']['async']['files']
             patches=[]
-            for prefix,func in [('116919.',lambda s:patch_side(s,items)),('509236.',patch_start),('122011.',patch_local_picker),('647747.',patch_usage)]:
+            for prefix,func in [('116919.',lambda s:patch_side(s,items)),('509236.',patch_start),('122011.',patch_local_picker),('647747.',patch_usage),('953660.',patch_quota_menu),('494065.',patch_profile)]:
                 [v]=[v for k,v in files.items() if k.startswith(prefix) and k.endswith('.js')]
                 f.seek(base+int(v['offset']));data=f.read(v['size'])
                 assert sha(data)==v['integrity']['hash']

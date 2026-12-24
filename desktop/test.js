@@ -38,3 +38,31 @@ for(const i of [2,0,1]){
 assert.equal(params.collaborationMode.settings.model,'old');
 api.choose(()=>count++);body[0].children.at(-1).onclick();assert.equal(count,3);
 console.log('draft isolation passed');
+
+async function quotas(){
+ const profiles=[{id:'openai',name:'codex'},{id:'desktop_account_2',name:'codex2',account:true},
+   {id:'desktop_account_3',name:'codex3',account:true},{id:'relay',name:'Bridge'}];
+ const context={document:{createElement:tag=>({...node(tag),style:{},replaceChildren(){this.children=[]}})},setInterval,clearInterval};
+ context.window=context;
+ context.__desktopQuotaRead=async profile=>{
+   if(profile==='openai')throw Error('offline');
+   if(profile==='desktop_account_3')return {profile,windows:[],metered:true};
+   return {profile,windows:[{usedPercent:17,windowDurationMins:300,resetsAt:1900000000},{usedPercent:100,windowDurationMins:10080}]};
+ };
+ vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'picker.js'),'utf8').replace('__CHANNELS__',JSON.stringify(profiles)),context);
+ const view=context.__desktopChannels,root=context.document.createElement('div');
+ const text=n=>(n.textContent||'')+n.children.map(text).join('');
+ const dispose=view.quotaRef(root);
+ try{
+   await new Promise(resolve=>setImmediate(resolve));
+   view.updateActive({},'local','thread','desktop_account_2');
+   assert.match(text(root),/codex2 · 当前.*83%.*重置.*0%/);
+   assert.match(text(root),/暂时不可用/);
+   assert.match(text(root),/按量计费/);
+   view.updateActive({},'local','thread','relay');
+   assert.match(text(root),/当前中转 · Bridge/);
+   assert(!text(root).includes('codex2 · 当前'));
+ }finally{dispose()}
+ console.log('quota panel passed');
+}
+quotas().catch(error=>{console.error(error);process.exitCode=1});

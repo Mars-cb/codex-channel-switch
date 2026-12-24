@@ -2,6 +2,8 @@
 
 Linux 桌面端的非官方渠道选择扩展，附带独立的 MCP 渠道管理面板。
 
+同一窗口可以按聊天选择本机已登录的 codex、codex2、codex3 等账号或中转。左下角额度面板可并排核对多个账号的剩余额度与重置时间。账号目录规则和历史列表范围见[桌面说明](desktop/README.md)。
+
 ## 新聊天弹窗
 
 适配 UOS 20 x86_64 上的 ChatGPT 26.1218.51550 用户级安装。启动器要求 Python 3.11 在 PATH 中，客户端位于 `~/.local/opt/chatgpt/usr/lib/chatgpt`，已有渠道配置位于 `~/.codex/config.toml`。请先备份自己的启动入口。
