@@ -11,6 +11,55 @@
 
     if(notify)changed();
   }
+  async function sealKey(key,secret){
+    const bytes=Uint8Array.from(atob(key),c=>c.charCodeAt(0));
+    const publicKey=await crypto.subtle.importKey('spki',bytes,{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']);
+    const encrypted=await crypto.subtle.encrypt({name:'RSA-OAEP'},publicKey,new TextEncoder().encode(secret));
+    return btoa(String.fromCharCode(...new Uint8Array(encrypted)));
+  }
+  function relayForm(node,setup,next){
+    node.replaceChildren();
+    node.setAttribute('aria-label','添加中转服务');
+    node.style.width='min(430px,90vw)';
+    const form=textNode(node,'form','','display:grid;gap:12px');
+    textNode(form,'h2','添加中转服务','font-size:17px;font-weight:600;margin:0');
+    const fields=[];
+    for(const [name,placeholder] of [['服务名称','我的中转'],['Responses API 基础地址','https://example.com/v1'],['模型名','服务支持的模型'],['API Key','输入密钥']]){
+      const label=textNode(form,'label',name,'font-size:13px;font-weight:500');
+      const input=textNode(label,'input','','display:block;width:100%;box-sizing:border-box;background:transparent;color:inherit;font:inherit;padding:9px 11px;margin-top:5px;border-radius:9px;border:1px solid #8886');
+      input.type=fields.length===3?'password':fields.length===1?'url':'text';
+      input.placeholder=placeholder;input.required=true;input.autocomplete='off';input.spellcheck=false;
+      fields.push(input);
+    }
+    const status=textNode(form,'p','请确认地址可信。密钥以明文保存在本机，仅当前用户可读，终端菜单同步可用。','font-size:12px;opacity:.8;margin:0;line-height:1.6');
+    status.setAttribute('role','status');
+    const actions=textNode(form,'div','','display:flex;justify-content:flex-end;gap:8px');
+    const back=textNode(actions,'button','返回','border-radius:20px;padding:8px 16px;color:inherit;background:transparent;border:1px solid #8885;cursor:pointer');
+    const save=textNode(actions,'button','添加服务','border-radius:20px;padding:8px 16px;background:var(--color-text-foreground,CanvasText);color:var(--color-background-surface,Canvas);cursor:pointer');
+    back.type='button';save.type='submit';
+    back.onclick=()=>{node.close();choose(next,setup)};
+    fields[0].focus();
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(save.disabled)return;
+      const [name,url,model,secret]=fields.map(field=>field.value.trim());
+      if(!secret||secret.length>318||!/^[!-~]+$/.test(secret)){status.textContent='请输入有效的 API Key（最多 318 字符）。';return}
+      save.disabled=back.disabled=true;
+      status.textContent='正在保存…';
+      try{
+        const {key}=await setup('relayKey');
+        const sealed=await sealKey(key,secret);
+        if(!node.open)return;
+        const result=await setup('saveRelay',{name,url,model,sealed});
+        if(!result?.saved){status.textContent=result?.message||'保存失败，请检查输入。';return}
+        fields[3].value='';
+        node.replaceChildren();
+        textNode(node,'p','服务已添加。请完全退出客户端并重新打开，终端下次启动即可选择。');
+        textNode(node,'button','完成',back.style.cssText).onclick=()=>node.close();
+      }catch{status.textContent='保存失败，请检查客户端扩展和 OpenSSL。'}
+      finally{save.disabled=back.disabled=false}
+    };
+  }
   function choose(next,setup){
     if(dialog?.open)return;
     dialog=document.createElement('dialog');
@@ -37,6 +86,7 @@
     if(setup)for(const [label,kind] of [['＋ 添加中转服务','relay'],['＋ 添加 Codex 账户','account']]){
       button(label,async()=>{
         try{
+          if(kind==='relay')return relayForm(node,setup,next);
           const result=await setup(kind);
           if(!result?.opened)throw Error();
           dialog.close();

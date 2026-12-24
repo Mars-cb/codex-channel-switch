@@ -63,3 +63,28 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,HOME=tmp):
     opts,env=cli_bridge.launch(account['id'],'demo')
     assert env['CODEX_HOME']==str(home/'.codex-account2')
 print('CLI channel bridge passed')
+
+import sqlite3
+import base64
+import shutil
+import subprocess
+with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,HOME=tmp):
+    home=Path(tmp)
+    (home/'.codex').mkdir()
+    (home/'.codex/config.toml').write_text('')
+    proxy.EXTENSION=home
+    shutil.copy2(Path(__file__).with_name('manage.py'),home)
+    router=proxy.Router([],sqlite3.connect(':memory:'))
+    public=router.relay_setup({'desktopSetup':'relayKey'})['key']
+    pem=home/'test.der'
+    pem.write_bytes(base64.b64decode(public))
+    encrypted=subprocess.check_output(['openssl','pkeyutl','-encrypt','-pubin','-keyform','DER',
+        '-inkey',str(pem),'-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256',
+        '-pkeyopt','rsa_mgf1_md:sha256'],input=b'dummy-secret')
+    request=dict(desktopSetup='saveRelay',name='demo',url='https://example.com/v1',model='demo',
+                 sealed=base64.b64encode(encrypted).decode())
+    assert router.relay_setup(request)['saved']
+    assert not router.relay_setup(request)['saved']
+    assert json.loads(next((home/'relays').glob('*.json')).read_text())['secret']=='dummy-secret'
+    router.relay_key.cleanup()
+print('encrypted relay setup passed')

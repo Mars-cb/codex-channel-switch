@@ -123,6 +123,31 @@ class Router:
         else:
             send(self.children[profile].stdin,obj)
 
+    def relay_setup(self, params):
+        import base64
+        import tempfile
+        if params['desktopSetup']=='relayKey':
+            if not getattr(self,'relay_key',None):
+                self.relay_key=tempfile.TemporaryDirectory()
+            private=Path(self.relay_key.name)/'key.pem'
+            if not private.exists():
+                subprocess.run(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:3072',
+                                '-out',str(private)],check=True,stderr=subprocess.DEVNULL,timeout=10)
+            public=subprocess.check_output(['openssl','pkey','-in',str(private),'-pubout','-outform','DER'])
+            return {'key':base64.b64encode(public).decode()}
+        private=Path(self.relay_key.name)/'key.pem'
+        secret=subprocess.check_output(['openssl','pkeyutl','-decrypt','-inkey',str(private),
+                '-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256',
+                '-pkeyopt','rsa_mgf1_md:sha256'],input=base64.b64decode(params['sealed'],validate=True),
+                stderr=subprocess.DEVNULL,timeout=5).decode('ascii')
+        import runpy
+        add=runpy.run_path(str(EXTENSION/'manage.py'))['add_relay']
+        try:
+            add(params['name'],params['url'],params['model'],secret)
+        except ValueError as error:
+            return {'saved':False,'message':str(error)}
+        return {'saved':True}
+
     def request(self, msg):
         method = msg.get('method')
         key = msg.get('id')
@@ -133,7 +158,14 @@ class Router:
         if method == 'initialize':
             self.init = msg
         p = msg.get('params') or {}
-        if method=='account/rateLimits/read' and p.get('desktopSetup') in ('relay','account'):
+        if method=='account/rateLimits/read' and p.get('desktopSetup') in ('relayKey','saveRelay'):
+            try:
+                result=self.relay_setup(p)
+            except Exception:
+                result={'saved':False,'message':'无法保存服务，请检查本机配置。'}
+            self.emit({'id':key,'result':result})
+            return
+        if method=='account/rateLimits/read' and p.get('desktopSetup')=='account':
             try:
                 subprocess.Popen([sys.executable,str(EXTENSION/'manage.py'),p['desktopSetup']],
                                  stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,start_new_session=True)

@@ -1,10 +1,10 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 let nodes=[],body=[];
 function node(tag){
- const obj={tag,style:{},children:[],append(x){this.children.push(x)},remove(){body=body.filter(i=>i!==this)},setAttribute(){},showModal(){this.open=true},close(){this.open=false;this.onclose()}};
+ const obj={focus(){},replaceChildren(){this.children=[]},tag,style:{},children:[],append(x){this.children.push(x)},remove(){body=body.filter(i=>i!==this)},setAttribute(){},showModal(){this.open=true},close(){this.open=false;this.onclose()}};
  nodes.push(obj);return obj;
 }
-const ctx={document:{createElement:node,body:{append(n){body.push(n)}},getElementById:id=>body.find(i=>i.id===id)},history:{pushState(){},replaceState(){}},location:{pathname:'/'},addEventListener(){}};
+const ctx={crypto:require('node:crypto').webcrypto,TextEncoder,atob,btoa,document:{createElement:node,body:{append(n){body.push(n)}},getElementById:id=>body.find(i=>i.id===id)},history:{pushState(){},replaceState(){}},location:{pathname:'/'},addEventListener(){}};
 ctx.window=ctx;ctx.Event=Event;ctx.dispatchEvent=()=>{};
 vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'picker.js'),'utf8').replace('__CHANNELS__',JSON.stringify(['openai','relay1','relay2'].map(id=>({name:id,id,model:id+'-model'})))).replace('__DEFAULT_CHANNEL__',JSON.stringify('openai')),ctx);
 let count=0;
@@ -104,8 +104,28 @@ quotas().catch(error=>{console.error(error);process.exitCode=1});
 async function setupDialog(){
  for(const [index,kind] of [[4,'relay'],[5,'account']]){
    let selected;
-   api.choose(()=>assert.fail('unexpected chat'),async value=>{selected=value;return {opened:true}});
+   const crypto=require('node:crypto');
+   const keys=crypto.generateKeyPairSync('rsa',{modulusLength:2048});
+   api.choose(()=>assert.fail('unexpected chat'),async (value,data)=>{
+     if(value==='relayKey')return {key:keys.publicKey.export({format:'der',type:'spki'}).toString('base64')};
+     if(value==='saveRelay'){
+       assert(!JSON.stringify(data).includes('dummy-secret'));
+       assert.equal(crypto.privateDecrypt({key:keys.privateKey,oaepHash:'sha256'},Buffer.from(data.sealed,'base64')).toString(),'dummy-secret');
+       selected='relay';return {saved:true};
+     }
+     selected=value;return {opened:true};
+   });
    await body.at(-1).children[index].onclick();
+   if(kind==='relay'){
+     const dialog=body.at(-1),form=dialog.children[0];
+     assert.equal(form.tag,'form');
+     const fields=form.children.filter(n=>n.tag==='label').map(n=>n.children[0]);
+     assert.equal(fields[3].type,'password');
+     fields.forEach((f,i)=>f.value=['Test','https://example.com/v1','test','dummy-secret'][i]);
+     await form.onsubmit({preventDefault(){}});
+     assert.equal(fields[3].value,'');
+     dialog.close();
+   }
    assert.equal(selected,kind);
    assert.equal(api.current(),null);
  }

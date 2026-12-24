@@ -56,7 +56,7 @@ print('isolated quota reads passed')
 
 from unittest.mock import patch
 with patch.object(proxy.subprocess,'Popen') as spawn:
-    for kind in ('account','relay'):
+    for kind in ('account',):
         router.request({'method':'account/rateLimits/read','id':71,'params':{'desktopSetup':kind}})
         assert spawn.call_args.args[0][-1]==kind
         assert results[-1]=={'id':71,'result':{'opened':True}}

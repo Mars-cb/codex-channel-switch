@@ -42,7 +42,7 @@ def one(s,a,b):
 def patch_side(s,items):
     s=one(s,'eX=n("BSN7")','channelRpc=n("tR6j"),eX=n("BSN7")')
     picker=(ROOT/'picker.js').read_text().replace('__CHANNELS__',json.dumps(items,ensure_ascii=True))
-    s=one(s,'t=()=>eX.j(w,{sidebarMode:_})','t=()=>window.__desktopChannels.choose(()=>eX.j(w,{sidebarMode:_}),kind=>channelRpc.V(w,"local").sendRequest("account/rateLimits/read",{desktopSetup:kind}))')
+    s=one(s,'t=()=>eX.j(w,{sidebarMode:_})','t=()=>window.__desktopChannels.choose(()=>eX.j(w,{sidebarMode:_}),(kind,data)=>channelRpc.V(w,"local").sendRequest("account/rateLimits/read",{desktopSetup:kind,...data}))')
     # Use the native local draft path without resetting the active project.
     marker='let v=null==t?void 0:{chatGptProjectId:t,sidebarProjectChat:!0};'
     s=one(s,marker,marker+'''if(null==g&&window.__desktopChannels?.current()){

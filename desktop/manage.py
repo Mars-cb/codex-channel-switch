@@ -3,7 +3,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 import tomllib
 from pathlib import Path
@@ -82,23 +81,15 @@ def login():
         raise RuntimeError('没有可用账户编号。')
 
 
-def main(kind):
+def main():
     import tkinter as tk
     from tkinter import ttk
     import concurrent.futures
     window=tk.Tk()
-    window.title('添加中转服务' if kind=='relay' else '添加 Codex 账户')
+    window.title('添加 Codex 账户')
     card=ttk.Frame(window,padding=22)
     card.pack(fill='both',expand=True)
-    fields=[]
-    if kind=='relay':
-        for label in ('服务名称','Responses API 基础地址（含 /v1）','模型名','API Key'):
-            ttk.Label(card,text=label).pack(anchor='w')
-            field=ttk.Entry(card,width=42,show='*' if label=='API Key' else '')
-            field.pack(fill='x',pady=(3,10))
-            fields.append(field)
-    hint=('密钥明文保存在本机，仅当前用户可读。请确认服务地址可信。'
-          if fields else '将在浏览器打开官方登录页。请选择要添加的账户，完成后返回此窗口。')
+    hint='将在浏览器打开官方登录页。请选择要添加的账户，完成后返回此窗口。'
     status=ttk.Label(card,text=hint,wraplength=390)
     status.pack(pady=10)
     pool=concurrent.futures.ThreadPoolExecutor(1)
@@ -109,7 +100,7 @@ def main(kind):
             return
         window.protocol('WM_DELETE_WINDOW',window.destroy)
         try:
-            name=task.result() or '中转服务'
+            name=task.result()
         except (ValueError,RuntimeError) as error:
             status.config(text=str(error))
         except Exception:
@@ -122,13 +113,13 @@ def main(kind):
     def submit():
         button.config(state='disabled')
         window.protocol('WM_DELETE_WINDOW',window.bell)
-        status.config(text='正在保存…' if fields else '等待浏览器登录，最长等待 5 分钟…')
-        task=pool.submit(add_relay,*[f.get().strip() for f in fields]) if fields else pool.submit(login)
+        status.config(text='等待浏览器登录，最长等待 5 分钟…')
+        task=pool.submit(login)
         complete(task)
-    button=ttk.Button(card,text='保存中转服务' if fields else '在浏览器登录',command=submit)
+    button=ttk.Button(card,text='在浏览器登录',command=submit)
     button.pack(fill='x')
     window.mainloop()
 
 
 if __name__=='__main__':
-    main(sys.argv[1])
+    main()
