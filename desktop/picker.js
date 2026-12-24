@@ -64,7 +64,7 @@
     const title=textNode(root,'div','剩余额度','display:flex;align-items:center;justify-content:space-between;font-weight:600;margin-bottom:5px');
     const refresh=textNode(title,'button','刷新','cursor:pointer;font-size:12px;font-weight:400');
     refresh.type='button';
-    refresh.onclick=e=>{e.stopPropagation();loadQuota(mounted.get(root),true)};
+    refresh.onclick=e=>{e.stopPropagation();loadQuota(mounted.get(root))};
     if(active&&!accounts.includes(active))
       textNode(root,'div','当前中转 · '+active.name,'padding:6px 0;color:var(--color-text-primary);overflow-wrap:anywhere');
     for(const account of accounts){
@@ -109,14 +109,24 @@
       (state.error?'（上次数据）':'');
   }
   const listeners=new Set();
+  // Observe native polling, push and foreground refreshes without starting a timer.
+  function observeUsage(scope,refresh){
+    const cache=scope.queryClient?.getQueryCache();
+    if(!cache)return ()=>{};
+    return cache.subscribe(event=>{
+      if(event.type!=='updated'||event.action?.type!=='success')return;
+      const key=event.query.queryKey;
+      if(key[0]!=='rate-limit-status'||(key.length!==1&&key.length!==3))return;
+      refresh();
+    });
+  }
   function watch(scope,rpc,id,notify){
     if(!accounts.some(a=>a.account&&a.id===id))return;
     const client=()=>rpc.V(scope,'local');
     listeners.add(notify);
-    const refresh=()=>loadQuota(client,false,id);
-    refresh();
-    const timer=setInterval(refresh,10000);
-    return ()=>{listeners.delete(notify);clearInterval(timer)};
+    const stop=observeUsage(scope,()=>loadQuota(client,id));
+    loadQuota(client,id);
+    return ()=>{listeners.delete(notify);stop()};
   }
   async function readQuota(client,id){
     let timer;
@@ -131,14 +141,14 @@
       return {error:/timeout|timed out/i.test(error?.message)?'请求超时':'额度请求失败'};
     }finally{clearTimeout(timer)}
   }
-  function loadQuota(client,force=false,only){
+  function loadQuota(client,only){
     for(const {id} of accounts){
       if(only&&only!==id)continue;
       const state=snapshots.get(id);
-      if(state?.loading||(!force&&state&&Date.now()-state.time<(state.error?10000:60000)))continue;
+      if(state?.loading)continue;
       snapshots.set(id,{...state,loading:true});
       readQuota(client,id).then(result=>{
-        snapshots.set(id,{...(result.error?state:null),...result,loading:false,time:Date.now()});
+        snapshots.set(id,{...(result.error?state:null),...result,loading:false});
         for(const notify of listeners)notify();
         renderAll();
       });
@@ -154,9 +164,9 @@
       refs.set(scope,root=>{
         if(!root)return;
         mounted.set(root,client);
-        const timer=setInterval(()=>{if(!document.hidden)loadQuota(client)},10000);
+        const stop=observeUsage(scope,()=>loadQuota(client));
         loadQuota(client);
-        return ()=>{clearInterval(timer);mounted.delete(root)};
+        return ()=>{stop();mounted.delete(root)};
       });
     }
     return refs.get(scope);

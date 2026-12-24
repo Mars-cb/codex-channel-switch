@@ -113,7 +113,7 @@ def patch_usage(s):
     s=one(s,marker,''';
         const quotaId=channelRelay?window.__desktopChannels.provider(oA.value,ix,lM,channelThread?.modelProvider):null;
         const quotaNotice=m.useSyncExternalStore(
-            cb=>window.__desktopChannels?.watch(oA,sH,quotaId,cb)??(()=>{}),
+            m.useCallback(cb=>window.__desktopChannels?.watch(oA,sH,quotaId,cb)??(()=>{}),[oA,quotaId]),
             ()=>window.__desktopChannels?.exhausted(quotaId)??"");
         m.useEffect(()=>{
             const sync=()=>window.__desktopChannels?.updateActive(oA.value,ix,lM,channelThread?.modelProvider);

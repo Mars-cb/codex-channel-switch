@@ -42,14 +42,16 @@ console.log('draft isolation passed');
 async function quotas(){
  const profiles=[{id:'openai',name:'codex'},{id:'desktop_account_2',name:'codex2',account:true},
    {id:'desktop_account_3',name:'codex3',account:true},{id:'relay',name:'Bridge'}];
- const context={document:{createElement:tag=>({...node(tag),style:{},replaceChildren(){this.children=[]}})},setInterval,clearInterval,setTimeout,clearTimeout};
+ const context={document:{createElement:tag=>({...node(tag),style:{},replaceChildren(){this.children=[]}})},setTimeout,clearTimeout};
  context.window=context;
  let offline=false;
- const scope={};
+ const subscribers=new Set(),reads=[];
+ const scope={queryClient:{getQueryCache:()=>({subscribe(fn){subscribers.add(fn);return ()=>subscribers.delete(fn)}})}};
+ function emit(queryKey){for(const fn of subscribers)fn({type:'updated',action:{type:'success'},query:{queryKey}})}
  const rpc={V(s,host){
    assert.strictEqual(s,scope);assert.equal(host,'local');
    return {async sendRequest(method,{desktopQuotaProfile:profile}){
-   assert.equal(method,'account/rateLimits/read');
+   reads.push(profile);assert.equal(method,'account/rateLimits/read');
    if(offline||profile==='openai')throw Error('offline');
    if(profile==='desktop_account_3')return {profile,windows:[],metered:true};
    return {profile,windows:[{usedPercent:17,windowDurationMins:300,resetsAt:1900000000},{usedPercent:100,windowDurationMins:10080}]};
@@ -60,6 +62,14 @@ async function quotas(){
  const dispose=view.quotaRef(scope,rpc)(root);
  try{
    await new Promise(resolve=>setImmediate(resolve));
+   assert.equal(reads.length,3);
+   emit(['rate-limit-status','image-generation','model',123]);
+   emit(['unrelated']);
+   assert.equal(reads.length,3);
+   emit(['rate-limit-status','user','account']);
+   emit(['rate-limit-status']);
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.equal(reads.length,6);
    view.updateActive({},'local','thread','desktop_account_2');
    assert.match(text(root),/codex2 · 当前.*83%.*重置.*0%/);
    assert.match(text(root),/额度请求失败/);
@@ -79,6 +89,14 @@ async function quotas(){
    assert.match(text(root),/当前中转 · Bridge/);
    assert(!text(root).includes('codex2 · 当前'));
  }finally{dispose()}
- console.log('quota panel passed');
+ assert.equal(subscribers.size,0);
+ const stop=view.watch(scope,rpc,'desktop_account_2',()=>{});
+ await new Promise(resolve=>setImmediate(resolve));
+ reads.length=0;
+ emit(['rate-limit-status']);
+ assert.deepEqual(reads,['desktop_account_2']);
+ stop();
+ assert.equal(subscribers.size,0);
+ console.log('quota panel and native refresh passed');
 }
 quotas().catch(error=>{console.error(error);process.exitCode=1});
