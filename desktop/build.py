@@ -30,6 +30,14 @@ def one(s,a,b):
 def patch_side(s,items):
     picker=(ROOT/'picker.js').read_text().replace('__CHANNELS__',json.dumps(items,ensure_ascii=True)).replace('__DEFAULT_CHANNEL__',json.dumps('openai'))
     s=one(s,'t=()=>eX.j(w,{sidebarMode:_})','t=()=>window.__desktopChannels.choose(()=>eX.j(w,{sidebarMode:_}))')
+    # Use the native local draft path without resetting the active project.
+    marker='let v=null==t?void 0:{chatGptProjectId:t,sidebarProjectChat:!0};'
+    s=one(s,marker,marker+'''if(null==g&&window.__desktopChannels?.current()){
+        h.l(e,"new_thread");
+        return l.startNewConversation(e,{selectChat:true,freshDraft:true,
+            prefillLocalExecution:true,prefillTeam:null,prefillComposerMode:"local",
+            codexAppMode:"codex",cloudEnvironmentSelection:"preserve"})
+    }''')
     return picker+'\n'+s
 def install_proxy(resources,account):
     target=resources/'codex'
@@ -38,7 +46,19 @@ def install_proxy(resources,account):
     temp.chmod(0o755)
     os.replace(temp,target)
 def patch_start(s):
-    s=one(s,'try{if(null==C&&(e.cloudThreadPrototype||','const __channel=("local"===this.params.hostId&&"default"===d&&"user"===(e.threadSource??"user")&&"default"===c&&!s.ephemeral&&!e.sideConversation)?window.__desktopChannels?.take():null;try{if(!__channel&&null==C&&(e.cloudThreadPrototype||')
+    # Snapshot the choice before the native draft transitions to a pending route.
+    marker='return Promise.race([(async()=>{var m;let{input:y,cwd:O,workspaceRoots:P'
+    s=one(s,marker,'const __draftChoice=window.__desktopChannels?.current();'+marker)
+    s=one(s,'threadCreation.createConversation(ee,a,','threadCreation.createConversation({...ee,__draftChoice},a,')
+    marker='async createConversation(e,t,n,r,i,a,o,l){'
+    s=one(s,marker,marker+'''const __channel=("local"===this.params.hostId&&
+        "default"===(e.threadStartKind??"default")&&"user"===(e.threadSource??"user")&&
+        "default"===(e.mode??"default")&&!e.sideConversation)?e.__draftChoice:null;
+        if(__channel&&window.__desktopChannels?.current()===__channel)window.__desktopChannels.take();
+        if(__channel&&e.collaborationMode)e={...e,collaborationMode:{...e.collaborationMode,
+            settings:{...e.collaborationMode.settings,model:__channel.model}}};
+    ''')
+    s=one(s,'try{if(null==C&&(e.cloudThreadPrototype||','try{if(!__channel&&null==C&&(e.cloudThreadPrototype||')
     marker='let r={...A.options,onOutcomeUnknown:n};w='
     s=one(s,marker,'''if(__channel){
         if(A.method!=="thread/start"||!__channel.model)throw Error("当前会话不支持指定渠道或模型");
@@ -66,6 +86,21 @@ def patch_picker(s):
         return (0,n.jsx)(DesktopOriginalPicker,e)
     }function DesktopOriginalPicker(e){var l,t,s,c,f;''')
 
+def patch_local_picker(s):
+    marker='function e3({serviceTierDefaults:e,conversationId:t,hasThreadResumeFailed:n=!1,'
+    return one(s,marker,'''function e3(props){
+        const choice=y.useSyncExternalStore(cb=>{
+            window.addEventListener("desktop-channel-change",cb);
+            return ()=>window.removeEventListener("desktop-channel-change",cb)
+        },()=>window.__desktopChannels?.current());
+        const scope=i.g(eC.P).value;
+        if(choice&&scope.kind==="local"&&scope.placement!=="side"&&props.conversationId==null)
+            return (0,l.jsx)("button",{type:"button",title:choice.name+" · 重新选择渠道",
+                className:"rounded-lg px-2 py-1 text-sm",children:choice.model,
+                onClick:()=>window.__desktopChannels.choose(()=>{})});
+        return (0,l.jsx)(OriginalLocalPicker,props)
+    }function OriginalLocalPicker({serviceTierDefaults:e,conversationId:t,hasThreadResumeFailed:n=!1,''')
+
 def build():
     items=channels()
     source=ASAR.stat()
@@ -85,7 +120,7 @@ def build():
             _,old,_,n=struct.unpack('<4I',f.read(16));header=json.loads(f.read(n));base=8+old
             files=header['files']['webview']['files']['assets']['files']['async']['files']
             patches=[]
-            for prefix,func in [('116919.',lambda s:patch_side(s,items)),('509236.',patch_start),('369764.',patch_picker)]:
+            for prefix,func in [('116919.',lambda s:patch_side(s,items)),('509236.',patch_start),('369764.',patch_picker),('122011.',patch_local_picker)]:
                 [v]=[v for k,v in files.items() if k.startswith(prefix) and k.endswith('.js')]
                 f.seek(base+int(v['offset']));data=f.read(v['size'])
                 assert sha(data)==v['integrity']['hash']
