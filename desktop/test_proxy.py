@@ -40,8 +40,9 @@ for line in sys.stdin:
         original.chmod(0o755)
         proxy.chmod(0o755)
         env = {**os.environ, 'CODEX_HOME': str(codex_home)}
+        app_server_args = [str(proxy), '-c', 'features.code_mode_host=true', 'app-server']
         with subprocess.Popen(
-            [str(proxy)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            app_server_args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, bufsize=1, env=env,
         ) as process:
             process.stdin.write(json.dumps({
@@ -61,6 +62,13 @@ for line in sys.stdin:
             assert listed['result'].get('nextCursor') is None, listed
             process.stdin.close()
         assert process.wait(timeout=5) == 0
+        with subprocess.Popen(
+            [str(proxy), '--version'], stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+        ) as cli_process:
+            cli_stdout, _ = cli_process.communicate(timeout=5)
+        assert cli_process.returncode == 0
+        assert 'original-cli' not in cli_stdout
         print('proxy passed')
 
 

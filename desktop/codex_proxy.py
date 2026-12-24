@@ -114,7 +114,7 @@ def pump(source, destination, transform=None, pending=None):
 
 def main():
     args = sys.argv[1:]
-    if args and args[0] != 'app-server':
+    if 'app-server' not in args:
         os.execv(str(ORIGINAL), [str(ORIGINAL), *args])
     pending = {}
     process = subprocess.Popen(
