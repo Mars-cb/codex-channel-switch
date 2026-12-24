@@ -9,3 +9,4 @@ desktop/original*
 .env*
 auth.json
 config.toml
+desktop/relays/

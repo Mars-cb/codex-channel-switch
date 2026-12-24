@@ -31,13 +31,18 @@ def channels():
         model=saved.get(key) or (config.get('model','') if config.get('model_provider')==key else '')
         if not model:raise RuntimeError('渠道 '+key+' 未配置默认模型；请打开渠道面板新增或选择一次。')
         items.append({'id':key,'name':val.get('name') or key,'model':model})
+    for path in sorted((ROOT/'relays').glob('*.json')):
+        entry=json.loads(path.read_text())
+        if any(c['id']==entry['id'] for c in items):raise RuntimeError('Duplicate desktop provider')
+        items.append({k:entry[k] for k in ('id','name','model')})
     return items
 def one(s,a,b):
     if s.count(a)!=1:raise RuntimeError('Unsupported desktop bundle: '+a[:45])
     return s.replace(a,b)
 def patch_side(s,items):
+    s=one(s,'eX=n("BSN7")','channelRpc=n("tR6j"),eX=n("BSN7")')
     picker=(ROOT/'picker.js').read_text().replace('__CHANNELS__',json.dumps(items,ensure_ascii=True))
-    s=one(s,'t=()=>eX.j(w,{sidebarMode:_})','t=()=>window.__desktopChannels.choose(()=>eX.j(w,{sidebarMode:_}))')
+    s=one(s,'t=()=>eX.j(w,{sidebarMode:_})','t=()=>window.__desktopChannels.choose(()=>eX.j(w,{sidebarMode:_}),kind=>channelRpc.V(w,"local").sendRequest("account/rateLimits/read",{desktopSetup:kind}))')
     # Use the native local draft path without resetting the active project.
     marker='let v=null==t?void 0:{chatGptProjectId:t,sidebarProjectChat:!0};'
     s=one(s,marker,marker+'''if(null==g&&window.__desktopChannels?.current()){

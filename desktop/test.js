@@ -100,3 +100,15 @@ async function quotas(){
  console.log('quota panel and native refresh passed');
 }
 quotas().catch(error=>{console.error(error);process.exitCode=1});
+
+async function setupDialog(){
+ for(const [index,kind] of [[4,'relay'],[5,'account']]){
+   let selected;
+   api.choose(()=>assert.fail('unexpected chat'),async value=>{selected=value;return {opened:true}});
+   await body.at(-1).children[index].onclick();
+   assert.equal(selected,kind);
+   assert.equal(api.current(),null);
+ }
+ console.log('setup buttons passed');
+}
+setupDialog().catch(error=>{console.error(error);process.exitCode=1});

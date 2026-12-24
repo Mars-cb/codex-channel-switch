@@ -32,6 +32,21 @@ def desktop_args(args):
 
 ACCOUNTS = {}
 PRIMARY = 'openai'
+EXTENSION = Path(__file__).resolve().parents[2]
+
+
+def relay_args(env):
+    args=[]
+    for path in sorted((EXTENSION/'relays').glob('*.json')):
+        entry=json.loads(path.read_text())
+        key=entry['id']
+        variable='DESKTOP_CHANNEL_'+key.upper()
+        env[variable]=entry['secret']
+        fields={'name':entry['name'],'base_url':entry['url'],'wire_api':'responses','env_key':variable}
+        for field,value in fields.items():
+            args.extend(['-c',f'model_providers.{key}.{field}='+json.dumps(value,ensure_ascii=False)])
+    return args
+
 
 
 def pump(stream, events, source):
@@ -66,6 +81,8 @@ class Router:
     def start(self, profile):
         env = os.environ.copy()
         args = desktop_args(self.args)
+        if profile == PRIMARY:
+            args += relay_args(env)
         if profile != PRIMARY:
             home = Path.home()/('.codex-account'+profile.removeprefix('desktop_account_'))
             if profile not in ACCOUNTS or not (home/'auth.json').is_file():
@@ -116,6 +133,14 @@ class Router:
         if method == 'initialize':
             self.init = msg
         p = msg.get('params') or {}
+        if method=='account/rateLimits/read' and p.get('desktopSetup') in ('relay','account'):
+            try:
+                subprocess.Popen([sys.executable,str(EXTENSION/'manage.py'),p['desktopSetup']],
+                                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,start_new_session=True)
+                self.emit({'id':key,'result':{'opened':True}})
+            except OSError:
+                self.emit({'id':key,'error':{'code':-32001,'message':'无法打开设置'}})
+            return
         cfg = p.get('config') or {}
         owner = self.routes.get(p.get('threadId') or p.get('conversationId'),PRIMARY)
         if method == 'account/rateLimits/read' and 'desktopQuotaProfile' in p:
@@ -262,7 +287,7 @@ class Router:
 
 if __name__ == '__main__':
     args = sys.argv[1:]
-    if not ACCOUNTS or 'app-server' not in args or any(x in args for x in ('--listen','daemon','proxy','generate-ts','generate-json-schema')):
+    if 'app-server' not in args or any(x in args for x in ('--listen','daemon','proxy','generate-ts','generate-json-schema')):
         os.execv(str(ORIGINAL), [str(ORIGINAL), *desktop_args(args)])
     db = sqlite3.connect(Path(__file__).resolve().parents[1]/'channel-routes.sqlite')
     Router(args,db).run()

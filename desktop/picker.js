@@ -11,7 +11,7 @@
 
     if(notify)changed();
   }
-  function choose(next){
+  function choose(next,setup){
     if(dialog?.open)return;
     dialog=document.createElement('dialog');
     dialog.setAttribute('aria-label','选择服务渠道');
@@ -34,6 +34,15 @@
       try{next()}catch(error){clear();throw error}
       clear();
     });
+    if(setup)for(const [label,kind] of [['＋ 添加中转服务','relay'],['＋ 添加 Codex 账户','account']]){
+      button(label,async()=>{
+        try{
+          const result=await setup(kind);
+          if(!result?.opened)throw Error();
+          dialog.close();
+        }catch{title.textContent='无法打开设置，请重新启动桌面客户端'}
+      });
+    }
     button('取消',()=>dialog.close());
     const node=dialog;node.onclose=()=>node.remove();
     document.body.append(node);node.showModal();

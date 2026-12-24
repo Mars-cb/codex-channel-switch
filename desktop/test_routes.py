@@ -53,3 +53,10 @@ for i,profile in reversed(list(enumerate(('openai',second,third)))):
     else:
         assert result['windows'][0]['usedPercent']==i
 print('isolated quota reads passed')
+
+from unittest.mock import patch
+with patch.object(proxy.subprocess,'Popen') as spawn:
+    for kind in ('account','relay'):
+        router.request({'method':'account/rateLimits/read','id':71,'params':{'desktopSetup':kind}})
+        assert spawn.call_args.args[0][-1]==kind
+        assert results[-1]=={'id':71,'result':{'opened':True}}
