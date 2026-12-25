@@ -13,7 +13,7 @@ Linux 桌面端的非官方渠道选择扩展，附带独立的 MCP 渠道管理
 ```sh
 dest="$HOME/.codex/desktop-extensions/channel-switch"
 mkdir -p "$dest"
-cp desktop/{launch,build.py,picker.js,codex_proxy.py} "$dest/"
+cp desktop/{launch,build.py,picker.js,codex_proxy.py,manage.py} "$dest/"
 chmod +x "$dest/launch"
 python3.11 "$dest/build.py"
 ```
@@ -24,7 +24,7 @@ python3.11 "$dest/build.py"
 
 ## 可选 MCP 面板
 
-根目录包含插件清单、技能、图标和 stdio 服务。使用支持插件根目录变量的宿主加载，或以 python3.11 和 server.py 的绝对路径注册 stdio 服务。仅使用原生弹窗无需安装 MCP 服务。面板新增服务会写入共享配置，CLI 的 channel_select 会修改默认渠道。请勿提交密钥或本地配置。
+根目录包含插件清单、技能、图标和 stdio 服务。使用支持插件根目录变量的宿主加载，或以 python3.11 和 server.py 的绝对路径注册 stdio 服务。仅使用原生弹窗无需安装 MCP 服务。桌面插件面板和侧栏共用账户与中转配置。在面板中点击渠道即可创建空会话，模型由客户端原生菜单选择。新增或删除中转后，完全退出再启动客户端以更新已加载的渠道。CLI 的 channel_select 会修改默认渠道。请勿提交密钥或本地配置。
 
 ## 测试
 

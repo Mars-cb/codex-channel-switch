@@ -75,3 +75,13 @@ before=len(sent)
 router.request({'id':55,'method':'model/list','params':{'modelProvider':'desktop_account_99'}})
 assert len(sent)==before and results[-1]['error']['code']==-32001
 print('account model catalogs passed')
+
+# Another proxy registers a conversation after the desktop is already running.
+panel=make()
+panel.bind(second,'new-panel-thread')
+router.request({'id':201,'method':'thread/resume','params':{'threadId':'new-panel-thread'}})
+assert sent[-1][0]==second
+panel.bind(third,'new-panel-thread-2')
+router.request({'id':202,'method':'thread/list','params':{}})
+assert router.routes['new-panel-thread-2']==third
+print('panel routing passed')

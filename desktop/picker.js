@@ -69,20 +69,52 @@
     title.textContent='新聊天 · 选择服务渠道';
     title.style.cssText='font-size:16px;font-weight:600;margin-bottom:14px';
     dialog.append(title);
-    function button(text,action){
+    function button(text,action,parent=dialog){
       const b=document.createElement('button');
       b.type='button';b.textContent=text;
       b.style.cssText='display:block;width:100%;padding:10px 12px;text-align:left;border:1px solid #8884;border-radius:10px;margin-top:7px;cursor:pointer;overflow-wrap:anywhere';
       b.onmouseenter=()=>b.style.background='#8882';
       b.onmouseleave=()=>b.style.background='';
-      b.onclick=action;dialog.append(b);
+      b.onclick=action;parent.append(b);return b;
     }
-    for(const ch of channels)button(ch.name,()=>{
-      dialog.close();clear();
-      pending={...ch,model:null};
-      try{next()}catch(error){clear();throw error}
-      clear();
-    });
+    function confirmDelete(ch){
+      node.replaceChildren();
+      textNode(node,'h2','删除「'+ch.name+'」？','font-weight:600;overflow-wrap:anywhere');
+      const status=textNode(node,'p','将删除本机中转配置和密钥，保留聊天记录。重启客户端后，已加载的配置才会失效。','margin:12px 0');
+      const back=()=>{node.close();choose(next,setup)};
+      const cancel=button('取消',back,node);
+      const remove=button('确认删除',async()=>{
+        remove.disabled=cancel.disabled=true;
+        try{
+          const result=await setup('deleteRelay',{id:ch.id});
+          if(!result?.deleted)throw Error();
+        }catch{
+          status.textContent='删除失败，请检查本机配置后重试。';
+          remove.disabled=cancel.disabled=false;
+          return;
+        }
+        const index=channels.indexOf(ch);
+        if(index>=0)channels.splice(index,1);
+        changed();
+        if(node.open)back();
+      },node);
+      remove.style.color='#dc4545';
+      cancel.focus();
+    }
+    for(const ch of channels){
+      const row=ch.removable&&setup?textNode(dialog,'div','','display:flex;align-items:center;gap:6px'):dialog;
+      button(ch.name,()=>{
+        dialog.close();clear();
+        pending={...ch,model:null};
+        try{next()}catch(error){clear();throw error}
+        clear();
+      },row);
+      if(row!==dialog){
+        const del=button('删除',()=>confirmDelete(ch),row);
+        del.setAttribute('aria-label','删除中转服务 '+ch.name);
+        del.style.cssText+=';width:auto;flex:none;color:#dc4545';
+      }
+    }
     if(setup)for(const [label,kind] of [['＋ 添加中转服务','relay'],['＋ 添加 Codex 账户','account']]){
       button(label,async()=>{
         try{
@@ -267,6 +299,7 @@
     apply(id,params,host){
       const choice=drafts.get(id);
       if(!choice)return params;
+      if(choice.removable&&!channels.some(c=>c.id===choice.id))throw Error('中转已删除，请重新选择渠道。');
       if(host!=='local'||params.sideConversation||(params.mode??'default')!=='default')
         throw Error('所选渠道只支持本地新聊天，已停止发送。');
       if(!choice.model)throw Error('请等待客户端读取该渠道的模型，或在官方模型菜单中选择模型。');

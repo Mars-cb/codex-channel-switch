@@ -13,6 +13,18 @@ STORE = ROOT / 'relays'
 APP = Path.home()/'.local/opt/chatgpt/usr/lib/chatgpt/resources/codex'
 
 
+def delete_relay(key):
+    if not isinstance(key, str) or not re.fullmatch(r'desktop_relay_[0-9a-f]{16}', key):
+        raise ValueError('无效的中转服务')
+    path = STORE / (key + '.json')
+    try:
+        if STORE.is_symlink() or path.is_symlink() or json.loads(path.read_text())['id'] != key:
+            raise ValueError('中转配置不匹配')
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+
 def relays():
     for path in sorted(STORE.glob('*.json')):
         yield json.loads(path.read_text())

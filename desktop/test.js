@@ -133,6 +133,24 @@ async function setupDialog(){
    assert.equal(selected,kind);
    assert.equal(api.current(),null);
  }
+ const c={...ctx};c.window=c;
+ const channels=[{id:'demo',name:'Demo',removable:true}];
+ vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'picker.js'),'utf8').replace('__CHANNELS__',JSON.stringify(channels)),c);
+ let calls=0;
+ c.__desktopChannels.choose(()=>assert.fail('unexpected chat'),async(kind,data)=>{
+   assert.equal(kind,'deleteRelay');assert.equal(data.id,'demo');
+   return {deleted:++calls===2};
+ });
+ const clickDelete=()=>body.at(-1).children[1].children[1].onclick();
+ clickDelete();
+ body.at(-1).children.at(-2).onclick();
+ assert.equal(calls,0);
+ clickDelete();
+ await body.at(-1).children.at(-1).onclick();
+ assert.equal(body.at(-1).children.at(-1).disabled,false);
+ await body.at(-1).children.at(-1).onclick();
+ assert.equal(body.at(-1).children[1].textContent,'＋ 添加中转服务');
+ body.at(-1).close();
  console.log('setup buttons passed');
 }
 

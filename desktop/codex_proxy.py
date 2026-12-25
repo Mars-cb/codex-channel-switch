@@ -126,6 +126,11 @@ class Router:
     def relay_setup(self, params):
         import base64
         import tempfile
+        if params['desktopSetup']=='deleteRelay':
+            import runpy
+            remove=runpy.run_path(str(EXTENSION/'manage.py'))['delete_relay']
+            remove(params['id'])
+            return {'deleted':True}
         if params['desktopSetup']=='relayKey':
             if not getattr(self,'relay_key',None):
                 self.relay_key=tempfile.TemporaryDirectory()
@@ -158,11 +163,11 @@ class Router:
         if method == 'initialize':
             self.init = msg
         p = msg.get('params') or {}
-        if method=='account/rateLimits/read' and p.get('desktopSetup') in ('relayKey','saveRelay'):
+        if method=='account/rateLimits/read' and p.get('desktopSetup') in ('relayKey','saveRelay','deleteRelay'):
             try:
                 result=self.relay_setup(p)
             except Exception:
-                result={'saved':False,'message':'无法保存服务，请检查本机配置。'}
+                result={'saved':False,'message':'无法更新服务，请检查本机配置。'}
             self.emit({'id':key,'result':result})
             return
         if method=='account/rateLimits/read' and p.get('desktopSetup')=='account':
@@ -174,7 +179,13 @@ class Router:
                 self.emit({'id':key,'error':{'code':-32001,'message':'无法打开设置'}})
             return
         cfg = p.get('config') or {}
-        owner = self.routes.get(p.get('threadId') or p.get('conversationId'),PRIMARY)
+        # The MCP panel creates empty conversations in a separate proxy process.
+        tid = p.get('threadId') or p.get('conversationId')
+        if method == 'thread/list' and not p.get('cursor'):
+            self.routes.update(self.db.execute('SELECT thread,profile FROM routes'))
+        elif tid and tid not in self.routes:
+            self.routes.update(self.db.execute('SELECT thread,profile FROM routes WHERE thread=?',(tid,)))
+        owner = self.routes.get(tid,PRIMARY)
         if method == 'account/rateLimits/read' and 'desktopQuotaProfile' in p:
             owner = p['desktopQuotaProfile']
             if owner != PRIMARY and owner not in ACCOUNTS:

@@ -88,5 +88,16 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,HOME=tmp):
     assert 'model' not in json.loads(next((home/'relays').glob('*.json')).read_text())
     assert not router.relay_setup(request)['saved']
     assert json.loads(next((home/'relays').glob('*.json')).read_text())['secret']=='dummy-secret'
+    path=next((home/'relays').glob('*.json'))
+    for invalid in ('../config','openai','desktop_relay_../../etc'):
+        try:
+            router.relay_setup(dict(desktopSetup='deleteRelay',id=invalid))
+        except ValueError:
+            continue
+        raise AssertionError(invalid)
+    assert path.exists()
+    for _ in range(2):
+        assert router.relay_setup(dict(desktopSetup='deleteRelay',id=path.stem))['deleted']
+        assert not path.exists()
     router.relay_key.cleanup()
 print('encrypted relay setup passed')

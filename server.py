@@ -5,11 +5,12 @@ from urllib.parse import urlsplit
 ROOT=Path(__file__).parent
 CONFIG=Path(os.environ.get('CODEX_HOME') or (Path.home()/'.codex')).expanduser()/'config.toml'
 MODELS=CONFIG.parent/'channel-switch.json'
-URI='ui://channel-switch/panel.html'
+
 MIME='text/html;profile=mcp-app'
 
-from desktop_channel import is_desktop, open_chat
+from desktop_channel import is_desktop, open_chat, desktop_listing, setup
 DESKTOP = is_desktop()
+URI='ui://channel-switch/desktop-v2.html' if DESKTOP else 'ui://channel-switch/panel.html'
 
 def load():
  text=CONFIG.read_text(encoding='utf-8'); return text,tomllib.loads(text)
@@ -43,6 +44,7 @@ def save_model(key,model):
   if os.path.exists(path):os.unlink(path)
 
 def listing():
+ if DESKTOP:return desktop_listing()
  _,cfg=load(); active=cfg.get('model_provider','openai'); current=cfg.get('model','')
  saved=models(); entries=[{'id':'openai','name':'已登录账户','model':saved.get('openai') or (current if active=='openai' else '')}]
  for key,val in cfg.get('model_providers',{}).items():
@@ -82,8 +84,8 @@ def tool(name,args):
   elif name=='channel_list':data=listing()
   elif DESKTOP and name=='channel_new_chat':
    data=open_chat(args,listing()['providers'])
-   if isinstance(args.get('model'),str) and args['model'].strip():save_model(args.get('provider',''),args['model'].strip())
-  elif DESKTOP and name=='channel_select':raise ValueError('请在面板中选择渠道并新建会话。')
+  elif DESKTOP and name=='channel_setup':data=setup(args)
+  elif DESKTOP:raise ValueError('请使用桌面渠道面板。')
   elif name=='channel_select':data=choose(args)
   elif name=='channel_add':data=add(args)
   else:raise ValueError('未知操作')
@@ -104,9 +106,12 @@ def original_tools():
 def tools():
  result=original_tools()
  if DESKTOP:
-  new=definition('channel_new_chat','从桌面面板按渠道新建空会话。',{'provider':S,'cwd':S,'model':S},('provider',))
+  new=definition('channel_new_chat','从桌面面板按渠道新建空会话。',{'provider':S,'cwd':S},('provider',))
   new['_meta']['ui']['visibility']=['app']
-  result=[entry for entry in result if entry['name']!='channel_select']+[new]
+  manage=definition('channel_setup','管理本机中转和登录账户。',{k:S for k in ('action','id','name','url','sealed')},('action',))
+  manage['_meta']['ui']['visibility']=['app']
+  manage['annotations']['destructiveHint']=True
+  result=result[:2]+[new,manage]
  return result
 
 def main():

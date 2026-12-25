@@ -32,7 +32,7 @@ def channels():
     for path in sorted((ROOT/'relays').glob('*.json')):
         entry=json.loads(path.read_text())
         if any(c['id']==entry['id'] for c in items):raise RuntimeError('Duplicate desktop provider')
-        items.append(dict(id=entry['id'],name=entry['name'],preferredModel=entry.get('model')))
+        items.append(dict(id=entry['id'],name=entry['name'],removable=True,preferredModel=entry.get('model')))
     return items
 def one(s,a,b):
     if s.count(a)!=1:raise RuntimeError('Unsupported desktop bundle: '+a[:45])
