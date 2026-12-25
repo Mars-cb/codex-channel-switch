@@ -131,4 +131,30 @@ async function setupDialog(){
  }
  console.log('setup buttons passed');
 }
-setupDialog().catch(error=>{console.error(error);process.exitCode=1});
+
+async function draftModels(){
+ const c={...ctx};c.window=c;
+ const channels=[{id:'desktop_account_2',name:'codex2',account:true,model:'original'}];
+ vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'picker.js'),'utf8').replace('__CHANNELS__',JSON.stringify(channels)),c);
+ const picker=c.__desktopChannels;
+ for(const id of ['first','second']){
+   picker.choose(()=>picker.bind(id));
+   body.at(-1).children[1].onclick();
+ }
+ const rpc={V:()=>({sendRequest:async(method,p)=>{
+   assert.equal(method,'model/list');assert.equal(p.modelProvider,'desktop_account_2');
+   assert.equal(p.includeHidden,true);
+   return p.cursor?{data:[{model:'next'}]}:{data:[{model:'hidden',hidden:true},{model:'original'}],nextCursor:'more'};
+ }})};
+ await picker.selectModel('first',{},rpc);
+ const options=body.at(-1).children[1].children;
+ assert.deepEqual(options.map(o=>o.title),['hidden','original','next']);
+ options[0].onclick();
+ const first=picker.apply('first',params,'local');
+ assert.equal(first.config.model_provider,'desktop_account_2');
+ assert.equal(first.config.model,'hidden');
+ assert.equal(first.collaborationMode.settings.model,'hidden');
+ assert.equal(picker.draft('second').model,'original');
+ console.log('draft model selection passed');
+}
+setupDialog().then(draftModels).catch(error=>{console.error(error);process.exitCode=1});

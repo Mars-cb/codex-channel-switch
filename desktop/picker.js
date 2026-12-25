@@ -97,6 +97,41 @@
     const node=dialog;node.onclose=()=>node.remove();
     document.body.append(node);node.showModal();
   }
+  async function selectModel(id,scope,rpc){
+    const key=id??homeId,choice=drafts.get(key);
+    if(!choice||dialog?.open||!(choice.account||choice.id==='openai'))return;
+    const node=dialog=document.createElement('dialog');
+    node.setAttribute('aria-label','切换模型');
+    node.style.cssText='margin:auto;padding:18px;width:min(360px,90vw);max-height:75vh;overflow:auto;border:1px solid #8885;border-radius:16px;background:var(--color-background-surface,Canvas);color:var(--color-text-foreground,CanvasText)';
+    textNode(node,'strong',choice.name+' · 切换模型');
+    const list=textNode(node,'div','正在读取模型…','margin:12px 0');
+    const close=textNode(node,'button','取消','padding:6px;cursor:pointer');
+    close.type='button';close.onclick=()=>node.close();
+    node.onclose=()=>node.remove();
+    document.body.append(node);node.showModal();
+    try{
+      const client=rpc.V(scope,'local'),models=new Map();
+      let cursor=null;
+      do{
+        const page=await client.sendRequest('model/list',{modelProvider:choice.id,includeHidden:true,cursor,limit:100});
+        if(!node.open)return;
+        for(const row of page.data)if(row.model)models.set(row.model,row.displayName||row.model);
+        cursor=page.nextCursor;
+      }while(cursor);
+      list.textContent=models.size?'':'当前账号没有可选模型';
+      for(const [model,label] of models){
+        const b=textNode(list,'button',(model===choice.model?'✓ ':'')+label,'display:block;text-align:left;width:100%;padding:9px 12px;margin:4px 0;border:1px solid #8884;border-radius:8px;cursor:pointer');
+        b.type='button';b.title=model;
+        b.onclick=()=>{
+          if(drafts.get(key)===choice){
+            drafts.set(key,{...choice,model});
+            changed();
+          }
+          node.close();
+        };
+      }
+    }catch{list.textContent='读取模型失败，请检查该账号的登录状态后重试。'}
+  }
   const accounts=channels.filter(c=>c.id==='openai'||c.account);
   let active=null;
   const snapshots=new Map(), mounted=new Map();
@@ -231,7 +266,7 @@
     }
     return refs.get(scope);
   }
-  window.__desktopChannels={watch,exhausted,multi:accounts.length>1,quotaRef,updateActive,choose,current:()=>pending,
+  window.__desktopChannels={selectModel,watch,exhausted,multi:accounts.length>1,quotaRef,updateActive,choose,current:()=>pending,
     bind(id){
       if(!pending||id==null)return;
       homeId=id;

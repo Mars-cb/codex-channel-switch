@@ -85,6 +85,7 @@ def patch_start(s):
     return one(s,marker,marker+'window.__desktopChannels?.finish(J);')
 
 def patch_local_picker(s):
+    s=one(s,'eC=n("acXn"),eP=n("LqAV")','eC=n("acXn"),draftModelRpc=n("tR6j"),eP=n("LqAV")')
     # t6 is the current thread's provider, not the global default.
     if s.count('t6=u.L(i.W(x.j,t))')!=1:raise RuntimeError('Unsupported model picker provider')
     marker='return tJ&&!l0?(0,l.jsx)(eD.T,{className:'
@@ -93,16 +94,25 @@ def patch_local_picker(s):
     '''+marker)
     marker='function e3({serviceTierDefaults:e,conversationId:t,hasThreadResumeFailed:n=!1,'
     return one(s,marker,'''function e3(props){
-        const scope=i.g(eC.P).value;
+        const context=i.g(eC.P),scope=context.value;
         const choice=y.useSyncExternalStore(cb=>{
             window.addEventListener("desktop-channel-change",cb);
             return ()=>window.removeEventListener("desktop-channel-change",cb)
         },()=>props.conversationId!=null?null:
             window.__desktopChannels?.draft(scope.clientThreadId)??(props.home?window.__desktopChannels?.home():null));
-        if(choice&&scope.placement!=="side"&&props.conversationId==null)
-            return (0,l.jsx)("button",{type:"button",title:choice.name+" · 重新选择渠道",
-                className:"rounded-lg px-2 py-1 text-sm",children:choice.account?choice.name+" · "+choice.model:choice.model,
-                onClick:()=>window.__desktopChannels.select(props.home?undefined:scope.clientThreadId)});
+        if(choice&&scope.placement!=="side"&&props.conversationId==null){
+            const id=scope.clientThreadId!=null&&window.__desktopChannels.draft(scope.clientThreadId)
+                ?scope.clientThreadId:undefined;
+            const account=choice.account||choice.id==="openai";
+            const cls="rounded-lg px-2 py-1 text-sm hover:bg-token-bg-secondary";
+            return (0,l.jsxs)("span",{className:"inline-flex min-w-0 items-center",children:[
+                (0,l.jsx)("button",{type:"button",title:"切换账号或中转",className:cls,
+                    children:choice.name,onClick:()=>window.__desktopChannels.select(id)}),
+                account?(0,l.jsx)("button",{type:"button",title:"切换模型",className:cls,
+                    children:choice.model,onClick:()=>window.__desktopChannels.selectModel(id,context,draftModelRpc)})
+                    :(0,l.jsx)("span",{className:"px-2 text-sm",title:"中转配置的模型",children:choice.model})
+            ]})
+        }
         return (0,l.jsx)(OriginalLocalPicker,props)
     }function OriginalLocalPicker({serviceTierDefaults:e,conversationId:t,hasThreadResumeFailed:n=!1,''')
 
