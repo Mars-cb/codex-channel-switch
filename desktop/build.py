@@ -85,8 +85,10 @@ def patch_start(s):
     return one(s,marker,marker+'window.__desktopChannels?.finish(J);')
 
 def patch_local_picker(s):
+    # t6 is the current thread's provider, not the global default.
+    if s.count('t6=u.L(i.W(x.j,t))')!=1:raise RuntimeError('Unsupported model picker provider')
     marker='return tJ&&!l0?(0,l.jsx)(eD.T,{className:'
-    s=one(s,marker,'''if(null!=t&&window.__desktopChannels?.customModel(ng))
+    s=one(s,marker,'''if(null!=t&&window.__desktopChannels?.customModel(ng,t6))
         return (0,l.jsx)("span",{className:"px-2 text-sm",children:ng});
     '''+marker)
     marker='function e3({serviceTierDefaults:e,conversationId:t,hasThreadResumeFailed:n=!1,'

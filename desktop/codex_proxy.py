@@ -184,11 +184,13 @@ class Router:
             p = {'excludeResetCreditDetails': True}
             msg = {**msg,'params':p}
         choice = cfg.get('model_provider') or p.get('modelProvider')
-        if method == 'thread/start' and choice in ACCOUNTS:
-            owner = choice
-        elif method == 'thread/start' and isinstance(choice,str) and choice.startswith('desktop_account_'):
-            self.emit({'id':key,'error':{'code':-32001,'message':'所选账户未配置，已停止发送。'}})
-            return
+        # Both requests can precede a thread ID. Only the desktop knows profile aliases.
+        if method in ('thread/start', 'model/list'):
+            if choice in ACCOUNTS:
+                owner = choice
+            elif isinstance(choice,str) and choice.startswith('desktop_account_'):
+                self.emit({'id':key,'error':{'code':-32001,'message':'所选账户未配置，已停止发送。'}})
+                return
         if owner != PRIMARY:
             p = dict(p)
             if 'modelProvider' in p:

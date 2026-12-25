@@ -257,7 +257,9 @@
       if(!relay||!value)return value;
       return value.split(',').filter(r=>r!=='usage-limit'&&r!=='reserve-limit').join(',');
     },
-    customModel(model){return channels.some(c=>!c.account&&c.id!=="openai"&&c.model===model)},
+    customModel(model,provider){
+      return channels.some(c=>c.id===provider&&!c.account&&c.id!=='openai'&&c.model===model);
+    },
     select(id){choose(()=>this.bind(id??homeId))},
     apply(id,params,host){
       const choice=drafts.get(id);

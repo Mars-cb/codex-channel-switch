@@ -60,3 +60,18 @@ with patch.object(proxy.subprocess,'Popen') as spawn:
         router.request({'method':'account/rateLimits/read','id':71,'params':{'desktopSetup':kind}})
         assert spawn.call_args.args[0][-1]==kind
         assert results[-1]=={'id':71,'result':{'opened':True}}
+
+# Native model queries carry the provider, but no thread ID.
+for i,profile in enumerate((second,third,'openai','relay'),50):
+    params={'modelProvider':profile,'cursor':'next','includeHidden':True,'limit':100}
+    router.request({'id':i,'method':'model/list','params':params})
+    target,request=sent[-1]
+    assert target==(profile if profile in proxy.ACCOUNTS else 'openai')
+    assert request['params']=={**params,'modelProvider':'relay' if profile=='relay' else 'openai'}
+    assert params['modelProvider']==profile
+    router.receive(target,{'id':i,'result':{'data':[{'model':profile}]}})
+    assert results[-1]['result']['data']==[{'model':profile}]
+before=len(sent)
+router.request({'id':55,'method':'model/list','params':{'modelProvider':'desktop_account_99'}})
+assert len(sent)==before and results[-1]['error']['code']==-32001
+print('account model catalogs passed')

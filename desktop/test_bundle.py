@@ -38,7 +38,7 @@ def between(text, left, right):
 draft = between(sidebar,'let v=null==t?void 0:{chatGptProjectId:t,sidebarProjectChat:!0};','if(null==g&&"chatgpt"')
 picker = between(local,'function e3(props){','function OriginalLocalPicker')
 assert 'eu=window.__desktopChannels?.apply(J,i,t)??i,ec,ed=' in start
-assert 'customModel(ng)' in local
+assert 'customModel(ng,t6)' in local
 assert 'window.__desktopChannels?.bind(draftId)' in start
 assert 'window.__desktopChannels?.finish(J)' in start
 script = """
@@ -75,6 +75,9 @@ test="""
 const assert=require('node:assert/strict'),window={};
 PICKER_CODE
 const api=window.__desktopChannels,ix='local',rn='local',oA={value:{}},lM='thread';
+assert(!api.customModel('same','openai'));
+assert(!api.customModel('same','desktop_account_2'));
+assert(api.customModel('same','relay'));
 const o1='usage-limit,reserve-limit,read-only-ssh-chat',q={y:()=>true},n6={},accountRate={};
 for(const [modelProvider,expected] of [['relay',true],['openai',false],[undefined,false]]){
  const channelThread={modelProvider},channelRelay=((subscribe,read)=>read())(RELAY);
@@ -87,7 +90,7 @@ for(const [modelProvider,expected] of [['relay',true],['openai',false],[undefine
 }
 """
 stub=Path(__file__).with_name('picker.js').read_text().replace('__CHANNELS__',
-    '[{"id":"openai","model":"same"},{"id":"relay","model":"same"}]')
+    '[{"id":"openai","model":"same"},{"id":"desktop_account_2","model":"same","account":true},{"id":"relay","model":"same"}]')
 test=test.replace('PICKER_CODE',stub).replace('RELAY',relay).replace('RATE',rate).replace('REASONS',reasons)
 subprocess.run([node],input=test,text=True,check=True)
 print('provider quota isolation passed')
