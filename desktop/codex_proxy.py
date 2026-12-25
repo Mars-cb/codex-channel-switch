@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 CATALOG_READY = object()
+DELETE_READY = object()
 FALLBACK = None
 ORIGINAL = Path('__CODEX_ORIGINAL__')
 
@@ -101,6 +102,45 @@ def pump(stream, events, source):
 def send(stream, message):
     stream.write(json.dumps(message, ensure_ascii=False, separators=(',', ':')).encode()+b'\n')
     stream.flush()
+
+
+def delete_local(home, tid, key, events):
+    """Use a short-lived native server. Never register it as a chat backend."""
+    reply = {'id':key, 'error':{'code':-32001, 'message':'原账户本地会话删除失败，请检查本地会话文件。'}}
+    try:
+        env = {k:v for k,v in os.environ.items() if not k.startswith(('OPENAI_', 'CODEX_'))}
+        env['CODEX_HOME'] = str(home)
+        with subprocess.Popen([str(ORIGINAL), 'app-server'], env=env, cwd=home,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+            timer = threading.Timer(20, child.kill)
+            timer.start()
+            try:
+                send(child.stdin, {'id':1, 'method':'initialize', 'params':{
+                    'clientInfo':{'name':'local_delete','version':'1'},
+                    'capabilities':{'experimentalApi':True}}})
+                ready = False
+                for line in child.stdout:
+                    obj = json.loads(line)
+                    if 'method' in obj:
+                        continue
+                    if not ready and obj.get('id') == 1:
+                        if obj.get('result', {}).get('codexHome') != str(home):
+                            break
+                        ready = True
+                        send(child.stdin, {'method':'initialized'})
+                        send(child.stdin, {'id':2, 'method':'thread/delete', 'params':{'threadId':tid}})
+                    elif ready and obj.get('id') == 2:
+                        if 'result' in obj:
+                            reply = {'id':key, 'result':obj['result']}
+                        break
+            finally:
+                child.stdin.close()
+                child.wait()
+                timer.cancel()
+    except (OSError, ValueError, AttributeError):
+        pass
+    finally:
+        events.put((DELETE_READY, reply))
 
 
 class Router:
@@ -312,6 +352,30 @@ class Router:
             return {'saved':False,'message':str(error)}
         return {'saved':True}
 
+    def offline_delete(self, owner, tid, key):
+        # A stale or conflicting route must never fall through to the primary home.
+        match = re.fullmatch(r'desktop_account_([0-9]+)', owner)
+        route = self.db.execute('SELECT profile FROM routes WHERE thread=?', (tid,)).fetchone()
+        binding = self.binding(tid)
+        if (not match or route != (owner,) or (binding and binding[0] != owner)
+                or not isinstance(tid, str) or str(uuid.UUID(tid)) != tid):
+            raise ValueError('无法核对本地会话归属，已停止删除。')
+        home = Path.home()/('.codex-account'+match[1])
+        state = home/'state_5.sqlite'
+        if home.is_symlink() or state.is_symlink():
+            raise ValueError('账户目录异常，已停止删除。')
+        db = sqlite3.connect(state.as_uri()+'?mode=ro', uri=True, timeout=1)
+        try:
+            row = db.execute('SELECT rollout_path FROM threads WHERE id=?', (tid,)).fetchone()
+        finally:
+            db.close()
+        path = Path(row[0]) if row and row[0] else None
+        if (not path or not path.is_file() or path.resolve() != path
+                or not path.name.endswith('-'+tid+'.jsonl')
+                or not any(path.is_relative_to(home/d) for d in ('sessions','archived_sessions'))):
+            raise ValueError('未找到原账户的本地会话，已停止删除。')
+        threading.Thread(target=delete_local, args=(home, tid, key, self.events), daemon=True).start()
+
     def request(self, msg):
         method = msg.get('method')
         key = msg.get('id')
@@ -369,6 +433,16 @@ class Router:
                 self.emit({'id':key,'error':{'code':-32001,'message':'所选账户未配置，已停止发送。'}})
                 return
         try:
+            if method == 'thread/delete':
+                binding = self.binding(tid)
+                if (binding and binding[0].startswith('desktop_account_')
+                        and binding[0] != owner):
+                    raise ValueError('会话账户路由不一致，已停止删除。')
+                if owner != PRIMARY and (owner not in ACCOUNTS or not self.available(owner)):
+                    if key is None or p.get('threadId') != tid:
+                        raise ValueError('缺少删除请求标识。')
+                    self.offline_delete(owner, tid, key)
+                    return
             if method == 'thread/start':
                 provider = choice or PRIMARY
                 if not self.available(provider):
@@ -542,7 +616,9 @@ class Router:
         try:
             while True:
                 profile,msg = self.events.get()
-                if profile is CATALOG_READY:
+                if profile is DELETE_READY:
+                    self.emit(msg)
+                elif profile is CATALOG_READY:
                     self.catalog_ready(*msg)
                 elif msg is None:
                     if profile in (None,PRIMARY):
