@@ -58,13 +58,30 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp):
                 router.request(request)
                 assert thread.call_args.kwargs['args'] == (home,tid,7,router.events)
                 thread.return_value.start.assert_called_once()
+    def check_success():
+        assert router.events.get(timeout=2) == (proxy.DELETE_READY, {'id':7,'result':{}})
+        source, notice = router.events.get(timeout=2)
+        assert source is proxy.DELETE_READY and notice['method'] == 'thread/deleted'
+        assert notice['params'] == {'threadId':tid} and router.events.empty()
+
+    state.execute('DELETE FROM threads')
+    state.commit()
+    router.request(request)
+    assert 'error' in replies.pop() and router.events.empty()
+    rollout.unlink()
+    router.request(request)
+    check_success()
+    assert other.exists() and router.binding(tid) == (owner, 'test')
+    rollout.write_bytes(other.read_bytes())
+    proxy.finish_delete(router.events, tid, {'id':7,'error':{'code':-32001}})
+    assert 'error' in router.events.get(timeout=2)[1] and router.events.empty()
     state.close()
     if len(sys.argv) > 1:
         proxy.ORIGINAL = Path(sys.argv[1]).resolve()
         # Let the native server create its full schema in the disposable home.
         (home/'state_5.sqlite').unlink()
         proxy.delete_local(home, tid, 7, router.events)
-        assert router.events.get(timeout=2) == (proxy.DELETE_READY, {'id':7,'result':{}})
+        check_success()
         assert not rollout.exists() and other.exists() and not (home/'auth.json').exists()
     db.close()
 print('offline deletion isolation passed')

@@ -104,6 +104,15 @@ def send(stream, message):
     stream.flush()
 
 
+def finish_delete(events, tid, reply):
+    events.put((DELETE_READY, reply))
+    # Native thread/deleted arrives after the response on the private server.
+    # Mirror it on the desktop connection, without forwarding other events.
+    if 'result' in reply:
+        events.put((DELETE_READY, {'method':'thread/deleted', 'params':{'threadId':tid},
+                                   'emittedAtMs':int(time.time()*1000)}))
+
+
 def delete_local(home, tid, key, events):
     """Use a short-lived native server. Never register it as a chat backend."""
     reply = {'id':key, 'error':{'code':-32001, 'message':'原账户本地会话删除失败，请检查本地会话文件。'}}
@@ -140,7 +149,7 @@ def delete_local(home, tid, key, events):
     except (OSError, ValueError, AttributeError):
         pass
     finally:
-        events.put((DELETE_READY, reply))
+        finish_delete(events, tid, reply)
 
 
 class Router:
@@ -369,6 +378,21 @@ class Router:
             row = db.execute('SELECT rollout_path FROM threads WHERE id=?', (tid,)).fetchone()
         finally:
             db.close()
+        if row is None and binding:
+            # Retry after a successful delete whose notification was lost.
+            for folder in ('sessions', 'archived_sessions'):
+                root = home/folder
+                if root.is_symlink():
+                    raise ValueError('账户目录异常，已停止删除。')
+                if not root.exists():
+                    continue
+                def fail_scan(error):
+                    raise error
+                for _, _, files in os.walk(root, onerror=fail_scan):
+                    if any(name.endswith('-'+tid+'.jsonl') for name in files):
+                        raise ValueError('本地会话索引缺失，已停止删除。')
+            finish_delete(self.events, tid, {'id':key, 'result':{}})
+            return
         path = Path(row[0]) if row and row[0] else None
         if (not path or not path.is_file() or path.resolve() != path
                 or not path.name.endswith('-'+tid+'.jsonl')
