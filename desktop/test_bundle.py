@@ -45,20 +45,25 @@ script = """
 const assert=require('node:assert/strict');
 for(const model of ['openai','desktop_account_2','relay-model']){
  const choice={id:model,model,name:model,account:model==='desktop_account_2'};let clicked;const draftModelRpc={};
- const window={__desktopChannels:{select:id=>clicked=['account',id],selectModel:id=>clicked=['model',id],current:()=>choice,draft:id=>id===42?choice:null}};
- const l={startNewConversation:(_,opts)=>opts,jsxs:(_,props)=>props,jsx:(_,props)=>props};
- const y={useSyncExternalStore:(_,get)=>get()},i={g:()=>({value:{kind:'local',clientThreadId:42}})},eC={};
+ const window={__desktopChannels:{select:id=>clicked=['account',id],current:()=>choice,draft:id=>id===42?choice:null}};
+ const l={startNewConversation:(_,opts)=>opts,jsxs:(_,props)=>props,jsx:(type,props)=>({type,...props})};
+ const OriginalLocalPicker=()=>{};const y={useEffect(){},useState:()=>[[choice]],useSyncExternalStore:(_,get)=>get()},i={g:()=>({value:{kind:'local',clientThreadId:42}})},eC={};
  const h={l(){}},g=null,e={};
  const draft=(()=>{DRAFT})();
  assert.equal(draft.codexAppMode,'codex');
  assert.equal(draft.prefillLocalExecution,true);
  assert.equal(draft.activeProject,undefined);
- const picker=function(props){PICKER;
+ function picker(props){PICKER;
  const [account,selector]=picker({}).children;
  account.onClick();assert.deepEqual(clicked,['account',42]);
- assert.equal(selector.children,model);
- if(model==='relay-model')assert(!selector.onClick);
- else{selector.onClick();assert.deepEqual(clicked,['model',42])}
+ if(model==='relay-model'){assert.equal(selector.children,model);assert(!selector.onClick)}
+ else{
+   assert.equal(selector.type,AccountPicker);
+   const native=AccountPicker(selector);
+   assert.equal(native.type,OriginalLocalPicker);
+   assert.equal(native.channelDraft.model,model);
+   assert(!selector.onClick);
+ }
  }
 """
 script=script.replace('DRAFT',draft).replace('PICKER',picker)

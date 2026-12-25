@@ -146,10 +146,12 @@ async function draftModels(){
    assert.equal(p.includeHidden,true);
    return p.cursor?{data:[{model:'next'}]}:{data:[{model:'hidden',hidden:true},{model:'original'}],nextCursor:'more'};
  }})};
- await picker.selectModel('first',{},rpc);
- const options=body.at(-1).children[1].children;
- assert.deepEqual(options.map(o=>o.title),['hidden','original','next']);
- options[0].onclick();
+ const rows=await picker.accountModels(channels[0].id,{},rpc);
+ assert.deepEqual(Array.from(rows,r=>r.model),['hidden','original','next']);
+ assert.equal(rows[0].hidden,false);
+ const choice=picker.draft('first');
+ picker.rememberModel('first',choice,'hidden');
+ picker.rememberModel('first',choice,'stale');
  const first=picker.apply('first',params,'local');
  assert.equal(first.config.model_provider,'desktop_account_2');
  assert.equal(first.config.model,'hidden');
