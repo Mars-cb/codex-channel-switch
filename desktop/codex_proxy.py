@@ -2,6 +2,8 @@
 """Launch the desktop server in account mode without changing shared settings."""
 import json
 import queue
+import re
+import tomllib
 import sqlite3
 import subprocess
 import threading
@@ -63,12 +65,15 @@ def send(stream, message):
 
 
 class Router:
-    """Keep login state in the original servers. Store only thread-to-profile IDs."""
+    """Keep login state in the original servers. Store only channel identifiers and model names."""
 
     def __init__(self, args, db):
         self.args = args
         self.db = db
         db.execute('CREATE TABLE IF NOT EXISTS routes(thread TEXT PRIMARY KEY, profile TEXT NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS channel_bindings(thread TEXT PRIMARY KEY, provider TEXT NOT NULL, model TEXT)')
+        self.starts = {}
+        self.model_updates = {}
         self.routes = dict(db.execute('SELECT thread,profile FROM routes'))
         self.events = queue.Queue(maxsize=512)
         self.children = {}
@@ -77,6 +82,78 @@ class Router:
         self.approvals = {}
         self.init = None
         self.waiting = {}
+
+    def binding(self, tid):
+        if not tid:
+            return None
+        return self.db.execute('SELECT provider,model FROM channel_bindings WHERE thread=?',
+                               (tid,)).fetchone()
+
+    def remember(self, tid, provider, model):
+        if not tid or not provider:
+            return
+        with self.db:
+            self.db.execute('INSERT OR IGNORE INTO channel_bindings VALUES (?,?,?)',
+                            (tid,provider,model))
+            if model:
+                self.db.execute('UPDATE channel_bindings SET model=? WHERE thread=? AND provider=? AND model IS NULL',
+                                (model,tid,provider))
+
+    def previous(self, tid, owner):
+        # Older conversations predate channel_bindings. Read only their native metadata.
+        if owner != PRIMARY and owner not in ACCOUNTS:
+            return None
+        folder = '.codex' if owner == PRIMARY else '.codex-account'+owner.removeprefix('desktop_account_')
+        path = Path.home()/folder/'state_5.sqlite'
+        if not path.is_file():
+            return None
+        db = sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=1)
+        try:
+            row = db.execute('SELECT model_provider,model FROM threads WHERE id=?',(tid,)).fetchone()
+        finally:
+            db.close()
+        if row:
+            self.remember(tid,owner if owner != PRIMARY else row[0],row[1])
+        return self.binding(tid)
+
+    def available(self, provider):
+        if provider == PRIMARY or provider in ACCOUNTS:
+            folder = '.codex' if provider == PRIMARY else '.codex-account'+provider.removeprefix('desktop_account_')
+            return (Path.home()/folder/'auth.json').is_file()
+        if provider.startswith('desktop_relay_'):
+            if not re.fullmatch('desktop_relay_[0-9a-f]{16}',provider):
+                return False
+            path = EXTENSION/'relays'/(provider+'.json')
+            return path.is_file() and json.loads(path.read_text()).get('id') == provider
+        config = tomllib.loads((Path.home()/'.codex/config.toml').read_text())
+        return provider in config.get('model_providers',{})
+
+    def scoped_params(self, method, tid, owner, p, binding):
+        provider,model = binding
+        expected = provider if provider.startswith('desktop_account_') else PRIMARY
+        if owner != expected or not self.available(provider):
+            raise ValueError('会话原账户或中转不可用，已停止发送。')
+        native = PRIMARY if owner != PRIMARY else provider
+        cfg = p.get('config') or {}
+        if any(v and v not in (provider,native) for v in (p.get('modelProvider'),cfg.get('model_provider'))):
+            raise ValueError('会话渠道不一致，已停止发送。')
+        if method == 'thread/resume':
+            p = {**p,'modelProvider':native}
+            if model:
+                p['model'] = model
+            if cfg:
+                p['config'] = {**cfg,'model_provider':native,**({'model':model} if model else {})}
+        if method == 'turn/start':
+            if not model or any(t==tid for t,_ in self.model_updates.values()):
+                raise ValueError('会话模型尚未确认，请先在官方菜单选择模型。')
+            mode = p.get('collaborationMode') or {}
+            settings = mode.get('settings') or {}
+            if any(v and v!=model for v in (p.get('model'),settings.get('model'),cfg.get('model'))):
+                raise ValueError('请求模型与会话绑定不一致，已停止发送。请在本会话重新选择模型。')
+            p = {**p,'model':model}
+            if mode:
+                p['collaborationMode'] = {**mode,'settings':{**settings,'model':model}}
+        return p
 
     def start(self, profile):
         env = os.environ.copy()
@@ -213,12 +290,44 @@ class Router:
             elif isinstance(choice,str) and choice.startswith('desktop_account_'):
                 self.emit({'id':key,'error':{'code':-32001,'message':'所选账户未配置，已停止发送。'}})
                 return
+        try:
+            if method == 'thread/start':
+                provider = choice or PRIMARY
+                if not self.available(provider):
+                    raise ValueError('所选渠道不可用，已停止新建会话。')
+                model = cfg.get('model') or p.get('model')
+                self.starts[key] = (provider,model)
+                p = {**p,'modelProvider':provider}
+                if model:
+                    p['model'] = model
+                msg = {**msg,'params':p}
+            elif tid and method in ('thread/resume','thread/settings/update','turn/start','turn/steer','model/list'):
+                binding = self.binding(tid) or self.previous(tid,owner)
+                if binding and method == 'model/list':
+                    owner = self.routes.get(tid,PRIMARY)
+                    expected = binding[0] if binding[0].startswith('desktop_account_') else PRIMARY
+                    if owner != expected or not self.available(binding[0]):
+                        raise ValueError('无法加载原渠道的模型列表。')
+                    p = {**p,'modelProvider':binding[0]}
+                elif binding:
+                    p = self.scoped_params(method,tid,owner,p,binding)
+                elif method in ('turn/start','turn/steer'):
+                    raise ValueError('无法确认会话渠道，请重新打开会话。')
+                if method == 'thread/settings/update' and p.get('model'):
+                    if any(t==tid for t,_ in self.model_updates.values()):
+                        raise ValueError('正在切换本会话的模型，请稍后再试。')
+                    self.model_updates[key] = (tid,p['model'])
+                msg = {**msg,'params':p}
+        except (ValueError,OSError,sqlite3.Error) as error:
+            message = str(error) if type(error) is ValueError else '无法核对会话配置，已停止发送。'
+            self.emit({'id':key,'error':{'code':-32001,'message':message}})
+            return
         if owner != PRIMARY:
             p = dict(p)
             if 'modelProvider' in p:
                 p['modelProvider'] = PRIMARY
             if cfg:
-                p['config'] = {**cfg,'model_provider':PRIMARY}
+                p['config'] = {**p['config'],'model_provider':PRIMARY}
             msg = {**msg,'params':p}
         targets = {owner:msg}
         if method == 'thread/list' and not p.get('cursor'):
@@ -258,6 +367,25 @@ class Router:
         if remaining:
             return
         del self.pending[key]
+        start = self.starts.pop(key,None)
+        update = self.model_updates.pop(key,None)
+        if 'result' in msg and update:
+            tid, model = update
+            with self.db:
+                self.db.execute('UPDATE channel_bindings SET model=? WHERE thread=?',(model,tid))
+        if isinstance(result,dict) and method in ('thread/start','thread/resume','thread/fork'):
+            thread = result.get('thread') or {}
+            tid = thread.get('id')
+            provider = thread.get('modelProvider') or result.get('modelProvider')
+            model = result.get('model') or thread.get('model')
+            if start:
+                provider = provider or start[0]
+                model = start[1] or model
+            known = self.binding(tid)
+            if (start and provider != start[0]) or (known and known[0]!=provider):
+                self.emit({'id':key,'error':{'code':-32001,'message':'返回渠道与会话绑定不符。'}})
+                return
+            self.remember(tid,provider,model)
         if key in self.quota_reads:
             owner = self.quota_reads.pop(key)
             if isinstance(result,dict):

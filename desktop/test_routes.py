@@ -1,6 +1,19 @@
 import sqlite3
+import tempfile
+import os
+from pathlib import Path
+from unittest.mock import patch
 import codex_proxy as proxy
 
+tmp = tempfile.TemporaryDirectory()
+home = Path(tmp.name)
+os.environ['HOME'] = str(home)
+for folder in ('.codex','.codex-account2','.codex-account3'):
+    (home/folder).mkdir()
+    (home/folder/'auth.json').write_text('{}')
+config = home/'.codex/config.toml'
+config.write_text('[model_providers.relay]\nbase_url="https://example.org/v1"')
+proxy.EXTENSION = home
 db = sqlite3.connect(':memory:')
 second, third = 'desktop_account_2','desktop_account_3'
 proxy.ACCOUNTS = {second:'model',third:'model'}
@@ -22,6 +35,7 @@ for i,profile in [(1,third),(0,second)]:
     assert results[-1]['result']['thread']['modelProvider']==profile
 router=make()
 for i,profile in enumerate((second,third,'openai')):
+    router.remember(str(i),profile,'test')
     router.request({'id':100+i,'method':'turn/start','params':{'threadId':str(i)}})
     assert sent[-1][0]==profile
 for profile in (second,third):
@@ -54,7 +68,6 @@ for i,profile in reversed(list(enumerate(('openai',second,third)))):
         assert result['windows'][0]['usedPercent']==i
 print('isolated quota reads passed')
 
-from unittest.mock import patch
 with patch.object(proxy.subprocess,'Popen') as spawn:
     for kind in ('account',):
         router.request({'method':'account/rateLimits/read','id':71,'params':{'desktopSetup':kind}})
@@ -98,3 +111,65 @@ for active in (router,make()):
     active.request({'id':302,'method':'model/list','params':{'desktopThread':'primary-thread','modelProvider':'openai'}})
     assert sent[-1][0]=='openai' and 'desktopThread' not in sent[-1][1]['params']
 print('active and reopened thread catalogs passed')
+
+# Two accounts and two conversations using the same relay finish in reverse order.
+channels = [(second,'alpha'),(third,'beta'),('relay','gamma'),('relay','delta')]
+for i,(provider,model) in enumerate(channels):
+    router.request(dict(id=400+i,method='thread/start',params=dict(config=dict(model_provider=provider,model=model))))
+for i in reversed(range(len(channels))):
+    provider,model=channels[i]
+    owner=provider if provider in proxy.ACCOUNTS else 'openai'
+    router.receive(owner,dict(id=400+i,result=dict(thread=dict(id='t'+str(i),modelProvider='openai' if owner!= 'openai' else provider))))
+router=make()
+for i,(provider,model) in enumerate(channels):
+    tid='t'+str(i)
+    router.request(dict(id=500+i,method='turn/start',params=dict(threadId=tid,collaborationMode={'settings':{}})))
+    owner,request=sent[-1]
+    assert owner==(provider if provider in proxy.ACCOUNTS else 'openai')
+    assert request['params']['model']==request['params']['collaborationMode']['settings']['model']==model
+    assert router.binding(tid)==(provider,model)
+    router.request(dict(id=600+i,method='model/list',params=dict(desktopThread=tid,modelProvider='openai')))
+    assert sent[-1][1]['params']['modelProvider']==('openai' if provider in proxy.ACCOUNTS else provider)
+
+def blocked(tid,**params):
+    before=len(sent)
+    router.request(dict(id=900,method='turn/start',params=dict(threadId=tid,**params)))
+    assert len(sent)==before and 'error' in results[-1]
+
+blocked('t2',model='delta')
+blocked('t0',collaborationMode={'settings':{'model':'beta'}})
+blocked('t2',modelProvider='openai')
+blocked('unknown')
+router.request(dict(id=800,method='thread/settings/update',params=dict(threadId='t2',model='changed')))
+blocked('t2')
+router.receive('openai',dict(id=800,result={}))
+assert make().binding('t2')==('relay','changed') and make().binding('t3')==('relay','delta')
+router.request(dict(id=801,method='thread/settings/update',params=dict(threadId='t2',model='failed')))
+router.receive('openai',dict(id=801,error={'code':-1}))
+assert make().binding('t2')==('relay','changed')
+router.request(dict(id=802,method='thread/resume',params=dict(threadId='t2',model='delta')))
+assert sent[-1][1]['params']['model']=='changed' and sent[-1][1]['params']['modelProvider']=='relay'
+config.write_text('')
+blocked('t2')
+(home/'.codex-account2/auth.json').unlink()
+blocked('t0')
+print('account and relay model isolation passed')
+
+# Read existing conversations without borrowing the current default provider.
+relay_id='desktop_relay_0123456789abcdef'
+(home/'relays').mkdir()
+path=home/'relays'/(relay_id+'.json')
+path.write_text(proxy.json.dumps({'id':relay_id}))
+legacy=sqlite3.connect(home/'.codex/state_5.sqlite')
+legacy.execute('CREATE TABLE threads(id TEXT,model_provider TEXT,model TEXT)')
+legacy.execute('INSERT INTO threads VALUES (?,?,?)',('legacy',relay_id,'legacy-model'))
+legacy.commit()
+legacy.close()
+router.request(dict(id=901,method='thread/resume',params={'threadId':'legacy'}))
+assert sent[-1][1]['params']['modelProvider']==relay_id
+assert sent[-1][1]['params']['model']=='legacy-model'
+router.receive('openai',dict(id=901,result={'thread':{'id':'legacy','modelProvider':relay_id}}))
+assert make().binding('legacy')==(relay_id,'legacy-model')
+path.unlink()
+blocked('legacy')
+print('legacy relay recovery and removal passed')
