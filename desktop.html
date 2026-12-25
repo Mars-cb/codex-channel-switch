@@ -14,11 +14,11 @@ h2{flex:1;margin:0}details button{margin-top:12px}#confirm{overflow-wrap:anywher
 <section id="list">正在读取渠道…</section>
 <section id="confirm" hidden><p id="warning"></p><div class="row"><button id="cancel">取消</button><button class="danger" id="remove">确认删除</button></div></section>
 <p id="status" role="status"></p>
-<details id="relay"><summary>＋ 添加中转服务</summary>
+<details id="relay"><summary id="heading">＋ 添加中转服务</summary>
 <form id="form"><label for="name">服务名称</label><input id="name" required maxlength="80">
 <label for="url">API 基础地址</label><input id="url" type="url" required placeholder="https://example.com/v1">
 <label for="secret">API Key</label><input id="secret" type="password" autocomplete="off" required maxlength="318">
-<button>添加服务</button></form></details>
+<button id="submit">添加服务</button> <button type="button" class="secondary" id="discard" hidden>取消编辑</button></form></details>
 <details><summary>＋ 添加 Codex 账户</summary><button id="account">打开登录窗口</button></details>
 <script>
 (()=>{let seq=0,pending=new Map();const $=id=>document.getElementById(id),parent=window.parent;
@@ -47,12 +47,32 @@ function button(row,text,action){
 function cancel(){
  $('confirm').hidden=true;$('list').hidden=false;
 }
+let editing=null;
+function resetForm(){
+ editing=null;
+ $('form').reset();$('relay').open=false;
+ $('secret').required=true;$('secret').placeholder='';
+ $('heading').textContent='＋ 添加中转服务';
+ $('submit').textContent='添加服务';$('discard').hidden=true;
+}
+$('discard').onclick=resetForm;
+async function edit(item){
+ const info=await setup('relayInfo',{id:item.id});
+ if(!info?.url)throw Error('无法读取中转配置。');
+ resetForm();editing={id:item.id,url:info.url};
+ $('heading').textContent='编辑中转服务';$('submit').textContent='保存修改';
+ $('discard').hidden=false;$('relay').open=true;
+ $('name').value=item.name;$('url').value=info.url;
+ $('secret').required=false;$('secret').placeholder='留空保留原密钥，改地址需重新输入';
+ $('name').focus();status.textContent='';
+}
 function confirmDelete(item){
+ resetForm();
  $('list').hidden=true;$('confirm').hidden=false;
- $('warning').textContent='删除「'+item.name+'」的本机配置和密钥？聊天记录保留，重启客户端后已加载的配置才会失效。';
+ $('warning').textContent=(item.isDefault?'这是默认渠道，删除后将切回主账户。':'')+'删除「'+item.name+'」的本机配置和密钥？聊天记录保留，重启客户端后已加载的配置才会失效。';
  $('cancel').focus();
  $('remove').onclick=()=>run(async()=>{
-   const result=await setup('deleteRelay',{id:item.id});
+   const result=await setup('deleteRelay',{id:item.id,confirmDefault:!!item.isDefault});
    if(!result.deleted)throw Error('删除失败，请重试。');
    await refresh('已删除中转服务。请完全退出并重启客户端以更新侧栏。');
  });
@@ -69,7 +89,10 @@ function render(data){
      status.textContent=result.message+' ';
      const link=document.createElement('a');link.href=result.url;link.textContent='打开会话';status.append(link);
    }));
-   if(item.removable)button(row,'删除',()=>confirmDelete(item)).className='danger';
+   if(item.removable){
+     button(row,'编辑',()=>run(()=>edit(item)));
+     button(row,'删除',()=>confirmDelete(item)).className='danger';
+   }
  }
 }
 async function refresh(message=''){
@@ -84,13 +107,14 @@ $('form').onsubmit=event=>{
  event.preventDefault();
  run(async()=>{
    const secret=$('secret').value.trim();
-   if(!/^[!-~]{1,318}$/.test(secret))throw Error('请输入有效的 API Key。');
-   const {key}=await setup('relayKey');
-   const sealed=await sealKey(key,secret);
-   const result=await setup('saveRelay',{name:$('name').value.trim(),url:$('url').value.trim(),sealed});
+   const url=$('url').value.trim();
+   if(editing&&!secret&&editing.url!==url)throw Error('更改地址时请重新输入 API Key。');
+   if((!editing&&!secret)||!/^[!-~]{0,318}$/.test(secret))throw Error('请输入有效的 API Key。');
+   const sealed=secret?await sealKey((await setup('relayKey')).key,secret):'';
+   const result=await setup('saveRelay',{name:$('name').value.trim(),url,sealed,...(editing?{id:editing.id}:{})});
    if(!result.saved)throw Error(result.message||'保存失败');
-   $('form').reset();$('relay').open=false;
-   await refresh('已添加中转服务，请完全退出并重启客户端后使用。');
+   resetForm();
+   await refresh('已保存中转服务，请完全退出并重启客户端后使用。');
  });
 };
 (async()=>{try{await rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Codex 渠道切换',version:'1.0.0'},appCapabilities:{availableDisplayModes:['inline']}});parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/initialized'},'*');render(await call('channel_list'))}catch(e){$('status').textContent='面板初始化失败：'+e.message}})();})();

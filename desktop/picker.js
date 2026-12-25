@@ -17,12 +17,13 @@
     const encrypted=await crypto.subtle.encrypt({name:'RSA-OAEP'},publicKey,new TextEncoder().encode(secret));
     return btoa(String.fromCharCode(...new Uint8Array(encrypted)));
   }
-  function relayForm(node,setup,next){
+  function relayForm(node,setup,next,ch,info){
+    const heading=ch?'编辑中转服务':'添加中转服务';
     node.replaceChildren();
-    node.setAttribute('aria-label','添加中转服务');
+    node.setAttribute('aria-label',heading);
     node.style.width='min(430px,90vw)';
     const form=textNode(node,'form','','display:grid;gap:12px');
-    textNode(form,'h2','添加中转服务','font-size:17px;font-weight:600;margin:0');
+    textNode(form,'h2',heading,'font-size:17px;font-weight:600;margin:0');
     const fields=[];
     for(const [name,placeholder] of [['服务名称','我的中转'],['Responses API 基础地址','https://example.com/v1'],['API Key','输入密钥']]){
       const label=textNode(form,'label',name,'font-size:13px;font-weight:500');
@@ -31,11 +32,15 @@
       input.placeholder=placeholder;input.required=true;input.autocomplete='off';input.spellcheck=false;
       fields.push(input);
     }
+    if(ch){
+      fields[0].value=ch.name;fields[1].value=info.url;
+      fields[2].required=false;fields[2].placeholder='留空保留原密钥，改地址需重新输入';
+    }
     const status=textNode(form,'p','请确认地址可信。密钥以明文保存在本机，仅当前用户可读，终端菜单同步可用。','font-size:12px;opacity:.8;margin:0;line-height:1.6');
     status.setAttribute('role','status');
     const actions=textNode(form,'div','','display:flex;justify-content:flex-end;gap:8px');
     const back=textNode(actions,'button','返回','border-radius:20px;padding:8px 16px;color:inherit;background:transparent;border:1px solid #8885;cursor:pointer');
-    const save=textNode(actions,'button','添加服务','border-radius:20px;padding:8px 16px;background:var(--color-text-foreground,CanvasText);color:var(--color-background-surface,Canvas);cursor:pointer');
+    const save=textNode(actions,'button',ch?'保存修改':'添加服务','border-radius:20px;padding:8px 16px;background:var(--color-text-foreground,CanvasText);color:var(--color-background-surface,Canvas);cursor:pointer');
     back.type='button';save.type='submit';
     back.onclick=()=>{node.close();choose(next,setup)};
     fields[0].focus();
@@ -43,18 +48,19 @@
       event.preventDefault();
       if(save.disabled)return;
       const [name,url,secret]=fields.map(field=>field.value.trim());
-      if(!secret||secret.length>318||!/^[!-~]+$/.test(secret)){status.textContent='请输入有效的 API Key（最多 318 字符）。';return}
+      if(!secret&&ch&&url!==info.url){status.textContent='更改地址时请重新输入 API Key。';return}
+      if((!secret&&!ch)||secret.length>318||!/^[!-~]*$/.test(secret)){status.textContent='请输入有效的 API Key（最多 318 字符）。';return}
       save.disabled=back.disabled=true;
       status.textContent='正在保存…';
       try{
-        const {key}=await setup('relayKey');
-        const sealed=await sealKey(key,secret);
+        const sealed=secret?await sealKey((await setup('relayKey')).key,secret):'';
         if(!node.open)return;
-        const result=await setup('saveRelay',{name,url,sealed});
+        const result=await setup('saveRelay',{name,url,sealed,...(ch?{id:ch.id}:{})});
         if(!result?.saved){status.textContent=result?.message||'保存失败，请检查输入。';return}
+        if(ch){ch.name=name;changed()}
         fields[2].value='';
         node.replaceChildren();
-        textNode(node,'p','服务已添加。请完全退出客户端并重新打开，终端下次启动即可选择。');
+        textNode(node,'p','服务已保存。请完全退出客户端并重新打开，终端下次启动即可选择。');
         textNode(node,'button','完成',back.style.cssText).onclick=()=>node.close();
       }catch{status.textContent='保存失败，请检查客户端扩展和 OpenSSL。'}
       finally{save.disabled=back.disabled=false}
@@ -80,13 +86,13 @@
     function confirmDelete(ch){
       node.replaceChildren();
       textNode(node,'h2','删除「'+ch.name+'」？','font-weight:600;overflow-wrap:anywhere');
-      const status=textNode(node,'p','将删除本机中转配置和密钥，保留聊天记录。重启客户端后，已加载的配置才会失效。','margin:12px 0');
+      const status=textNode(node,'p',(ch.isDefault?'这是默认渠道，删除后将切回主账户。':'')+'将删除本机中转配置和密钥，保留聊天记录。重启客户端后，已加载的配置才会失效。','margin:12px 0');
       const back=()=>{node.close();choose(next,setup)};
       const cancel=button('取消',back,node);
       const remove=button('确认删除',async()=>{
         remove.disabled=cancel.disabled=true;
         try{
-          const result=await setup('deleteRelay',{id:ch.id});
+          const result=await setup('deleteRelay',{id:ch.id,confirmDefault:!!ch.isDefault});
           if(!result?.deleted)throw Error();
         }catch{
           status.textContent='删除失败，请检查本机配置后重试。';
@@ -110,6 +116,14 @@
         clear();
       },row);
       if(row!==dialog){
+        const edit=button('编辑',async()=>{
+          try{
+            const info=await setup('relayInfo',{id:ch.id});
+            if(!info?.url)throw Error();
+            if(node.open)relayForm(node,setup,next,ch,info);
+          }catch{title.textContent='无法读取中转配置，请刷新后重试。'}
+        },row);
+        edit.style.cssText+=';width:auto;flex:none';
         const del=button('删除',()=>confirmDelete(ch),row);
         del.setAttribute('aria-label','删除中转服务 '+ch.name);
         del.style.cssText+=';width:auto;flex:none;color:#dc4545';

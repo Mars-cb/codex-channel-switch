@@ -136,12 +136,26 @@ async function setupDialog(){
  const c={...ctx};c.window=c;
  const channels=[{id:'demo',name:'Demo',removable:true}];
  vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'picker.js'),'utf8').replace('__CHANNELS__',JSON.stringify(channels)),c);
+ let saved;
+ c.__desktopChannels.choose(()=>assert.fail('unexpected chat'),async(kind,data)=>{
+   if(kind==='relayInfo')return {url:'https://example.org/v1'};
+   assert.equal(kind,'saveRelay');saved=data;return {saved:true};
+ });
+ await body.at(-1).children[1].children[1].onclick();
+ const form=body.at(-1).children[0];
+ const fields=form.children.filter(n=>n.tag==='label').map(n=>n.children[0]);
+ assert.equal(fields[0].value,'Demo');
+ assert.equal(fields[1].value,'https://example.org/v1');
+ fields[0].value='edited';fields[2].value='';
+ await form.onsubmit({preventDefault(){}});
+ assert.equal(saved.id,'demo');assert.equal(saved.sealed,'');
+ body.at(-1).close();
  let calls=0;
  c.__desktopChannels.choose(()=>assert.fail('unexpected chat'),async(kind,data)=>{
    assert.equal(kind,'deleteRelay');assert.equal(data.id,'demo');
    return {deleted:++calls===2};
  });
- const clickDelete=()=>body.at(-1).children[1].children[1].onclick();
+ const clickDelete=()=>body.at(-1).children[1].children[2].onclick();
  clickDelete();
  body.at(-1).children.at(-2).onclick();
  assert.equal(calls,0);

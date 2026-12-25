@@ -28,7 +28,8 @@ def channels():
         items.append(dict(id=key,name='codex'+number,model=model or account,account=True))
     for key,val in config.get('model_providers',{}).items():
         if key=='openai':continue
-        items.append({'id':key,'name':val.get('name') or key})
+        items.append(dict(id=key,name=val.get('name') or key,removable=bool(val.get('base_url')),
+                          isDefault=config.get('model_provider')==key))
     for path in sorted((ROOT/'relays').glob('*.json')):
         entry=json.loads(path.read_text())
         if any(c['id']==entry['id'] for c in items):raise RuntimeError('Duplicate desktop provider')

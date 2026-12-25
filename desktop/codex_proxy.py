@@ -126,10 +126,13 @@ class Router:
     def relay_setup(self, params):
         import base64
         import tempfile
+        if params['desktopSetup']=='relayInfo':
+            import runpy
+            return runpy.run_path(str(EXTENSION/'manage.py'))['relay_info'](params['id'])
         if params['desktopSetup']=='deleteRelay':
             import runpy
             remove=runpy.run_path(str(EXTENSION/'manage.py'))['delete_relay']
-            remove(params['id'])
+            remove(params['id'],params.get('confirmDefault') is True)
             return {'deleted':True}
         if params['desktopSetup']=='relayKey':
             if not getattr(self,'relay_key',None):
@@ -140,15 +143,17 @@ class Router:
                                 '-out',str(private)],check=True,stderr=subprocess.DEVNULL,timeout=10)
             public=subprocess.check_output(['openssl','pkey','-in',str(private),'-pubout','-outform','DER'])
             return {'key':base64.b64encode(public).decode()}
-        private=Path(self.relay_key.name)/'key.pem'
-        secret=subprocess.check_output(['openssl','pkeyutl','-decrypt','-inkey',str(private),
-                '-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256',
-                '-pkeyopt','rsa_mgf1_md:sha256'],input=base64.b64decode(params['sealed'],validate=True),
-                stderr=subprocess.DEVNULL,timeout=5).decode('ascii')
+        secret = ''
+        if params.get('sealed'):
+            private=Path(self.relay_key.name)/'key.pem'
+            secret=subprocess.check_output(['openssl','pkeyutl','-decrypt','-inkey',str(private),
+                    '-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256',
+                    '-pkeyopt','rsa_mgf1_md:sha256'],input=base64.b64decode(params['sealed'],validate=True),
+                    stderr=subprocess.DEVNULL,timeout=5).decode('ascii')
         import runpy
         add=runpy.run_path(str(EXTENSION/'manage.py'))['add_relay']
         try:
-            add(params['name'],params['url'],secret)
+            add(params['name'],params['url'],secret,params.get('id'))
         except ValueError as error:
             return {'saved':False,'message':str(error)}
         return {'saved':True}
@@ -163,7 +168,7 @@ class Router:
         if method == 'initialize':
             self.init = msg
         p = msg.get('params') or {}
-        if method=='account/rateLimits/read' and p.get('desktopSetup') in ('relayKey','saveRelay','deleteRelay'):
+        if method=='account/rateLimits/read' and p.get('desktopSetup') in ('relayKey','saveRelay','deleteRelay','relayInfo'):
             try:
                 result=self.relay_setup(p)
             except Exception:

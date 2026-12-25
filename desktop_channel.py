@@ -37,7 +37,7 @@ def is_desktop():
 
 def desktop_listing():
     channels = runpy.run_path(str(EXTENSION / 'build.py'))['channels']()
-    return {'providers': [{k: row[k] for k in ('id','name','account','removable') if k in row}
+    return {'providers': [{k: row[k] for k in ('id','name','account','removable','isDefault') if k in row}
                           for row in channels]}
 
 
@@ -54,7 +54,7 @@ def setup(args):
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
         return {'opened': True}
-    if kind not in ('relayKey','saveRelay','deleteRelay'):
+    if kind not in ('relayKey','saveRelay','deleteRelay','relayInfo'):
         raise ValueError('未知设置')
     return setup_router().relay_setup({**args, 'desktopSetup': kind})
 

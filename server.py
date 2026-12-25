@@ -10,7 +10,7 @@ MIME='text/html;profile=mcp-app'
 
 from desktop_channel import is_desktop, open_chat, desktop_listing, setup
 DESKTOP = is_desktop()
-URI='ui://channel-switch/desktop-v2.html' if DESKTOP else 'ui://channel-switch/panel.html'
+URI='ui://channel-switch/desktop-v3.html' if DESKTOP else 'ui://channel-switch/panel.html'
 
 def load():
  text=CONFIG.read_text(encoding='utf-8'); return text,tomllib.loads(text)
@@ -108,7 +108,7 @@ def tools():
  if DESKTOP:
   new=definition('channel_new_chat','从桌面面板按渠道新建空会话。',{'provider':S,'cwd':S},('provider',))
   new['_meta']['ui']['visibility']=['app']
-  manage=definition('channel_setup','管理本机中转和登录账户。',{k:S for k in ('action','id','name','url','sealed')},('action',))
+  manage=definition('channel_setup','管理本机中转和登录账户。',{**{k:S for k in ('action','id','name','url','sealed')},'confirmDefault':{'type':'boolean'}},('action',))
   manage['_meta']['ui']['visibility']=['app']
   manage['annotations']['destructiveHint']=True
   result=result[:2]+[new,manage]

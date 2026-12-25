@@ -101,3 +101,34 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,HOME=tmp):
         assert not path.exists()
     router.relay_key.cleanup()
 print('encrypted relay setup passed')
+
+with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,HOME=tmp):
+    home=Path(tmp)
+    config=home/'.codex/config.toml'
+    config.parent.mkdir()
+    manage.STORE=home/'relays'
+    key='axonhub-responses'
+    url='https://example.com/v1'
+    config.write_text('model_provider = "axonhub-responses"\n'
+                      '[model_providers.axonhub-responses]\n'
+                      'name = "AxonHub"\nbase_url = "https://example.com/v1"\n'
+                      'experimental_bearer_token = "fake"\nwire_api = "responses"\n'
+                      '[other]\nkey = 123\n')
+    assert manage.relay_info(key)=={'url':url}
+    manage.add_relay('edited',url,'',key)
+    assert 'experimental_bearer_token = "fake"' in config.read_text()
+    manage.add_relay('edited','https://example.net/v1','new-key',key)
+    assert 'new-key' in config.read_text()
+    manage.add_relay('local',url,'fake')
+    local=next(manage.relays())['id']
+    manage.add_relay('rename',url,'',local)
+    assert next(manage.relays())['secret']=='fake'
+    for op in (lambda:manage.delete_relay(key),lambda:manage.add_relay('rename','https://new.example.org','',local)):
+        try:
+            op()
+        except ValueError:
+            continue
+        raise AssertionError('expected guard')
+    manage.delete_relay(key,True)
+    assert manage.tomllib.loads(config.read_text())=={'model_provider':'openai','other':{'key':123}}
+print('relay edits and default deletion passed')
