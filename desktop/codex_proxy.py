@@ -186,6 +186,10 @@ class Router:
         cfg = p.get('config') or {}
         # The MCP panel creates empty conversations in a separate proxy process.
         tid = p.get('threadId') or p.get('conversationId')
+        if method == 'model/list' and 'desktopThread' in p:
+            p = dict(p)
+            tid = p.pop('desktopThread')
+            msg = {**msg, 'params':p}
         if method == 'thread/list' and not p.get('cursor'):
             self.routes.update(self.db.execute('SELECT thread,profile FROM routes'))
         elif tid and tid not in self.routes:
@@ -202,7 +206,9 @@ class Router:
         choice = cfg.get('model_provider') or p.get('modelProvider')
         # Both requests can precede a thread ID. Only the desktop knows profile aliases.
         if method in ('thread/start', 'model/list'):
-            if choice in ACCOUNTS:
+            if method == 'model/list' and tid in self.routes:
+                owner = self.routes[tid]
+            elif choice in ACCOUNTS:
                 owner = choice
             elif isinstance(choice,str) and choice.startswith('desktop_account_'):
                 self.emit({'id':key,'error':{'code':-32001,'message':'所选账户未配置，已停止发送。'}})

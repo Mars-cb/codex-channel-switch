@@ -321,6 +321,13 @@
       return {...params,...(choice.id==='openai'?{}:{skipAutoTitleGeneration:true}),config:{...params.config,model_provider:choice.id,model:choice.model},
         ...(mode?{collaborationMode:{...mode,settings:{...mode.settings,model:choice.model}}}:{})};
     },
-    finish(id){if(drafts.delete(id))changed()}
+    threadProvider(thread){return threads.get(thread)},
+    finish(id,thread){
+      const choice=drafts.get(id);
+      if(!choice)return;
+      if(thread!=null)threads.set(thread,choice.id);
+      drafts.delete(id);
+      changed();
+    }
   };
 })();

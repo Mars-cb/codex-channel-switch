@@ -85,3 +85,16 @@ panel.bind(third,'new-panel-thread-2')
 router.request({'id':202,'method':'thread/list','params':{}})
 assert router.routes['new-panel-thread-2']==third
 print('panel routing passed')
+
+for active in (router,make()):
+    for provider in ('openai',None,third):
+        active.request({'id':301,'method':'model/list','params':{
+            'desktopThread':'new-panel-thread','modelProvider':provider,'includeHidden':True}})
+        target,request=sent[-1]
+        assert target==second
+        assert request['params']=={'modelProvider':'openai','includeHidden':True}
+        active.receive(second,{'id':301,'result':{'data':[{'model':'only-on-second'}]}})
+        assert results[-1]['result']['data']==[{'model':'only-on-second'}]
+    active.request({'id':302,'method':'model/list','params':{'desktopThread':'primary-thread','modelProvider':'openai'}})
+    assert sent[-1][0]=='openai' and 'desktopThread' not in sent[-1][1]['params']
+print('active and reopened thread catalogs passed')

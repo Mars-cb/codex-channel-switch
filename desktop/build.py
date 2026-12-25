@@ -78,6 +78,14 @@ def patch_start(s):
     s=one(s,'E=null==s||null!=l||h.C(r)?void 0:function(e,t)',
         'E=channelProvider??(null==s||null!=l||h.C(r)?void 0:function(e,t)')
     s=one(s,'}(c,{hostId:r,threadId:s}),O=f.c(v,E)','}(c,{hostId:r,threadId:s})),O=f.c(v,E)')
+    # Local thread summaries can briefly report openai before the account alias arrives.
+    s=one(s,'H=e=>k.o(r,t,e,j?G??"unavailable":void 0,E);return{queryKey:',
+        'accountThread=r==="local"&&null==l&&s!=null?s:null,'
+        'H=e=>k.o(r,t,e,j?G??"unavailable":void 0,E);return{queryKey:')
+    s=one(s,'[...H(a),...R?[v?.model_provider]:[],...A.i(D)]',
+        '[...H(a),...R?[v?.model_provider]:[],...A.i(D),...(accountThread?[accountThread]:[])]')
+    s=one(s,'i.sendRequest("model/list",{modelProvider:E,includeHidden:!0,cursor:l,limit:a??100}',
+        'i.sendRequest("model/list",{modelProvider:E,...(accountThread?{desktopThread:accountThread}:{}),includeHidden:!0,cursor:l,limit:a??100}')
     # The renderer owns the draft ID. Carry the choice over IPC in native config.
     marker='function D(e,t,n){l.h(e,{kind:"chat",clientThreadId:e.get(x.R,C.L(e.get,t)),'
     s=one(s,marker,'''function D(e,t,n){const draftId=e.get(x.R,C.L(e.get,t));
@@ -87,15 +95,21 @@ def patch_start(s):
     # Do not send relay prompts to the default account for automatic titles.
     s=one(s,'C=g.C(e,u,{...i,hostId:t,resolvedConfig:H','C=g.C(e,u,{...eu,hostId:t,resolvedConfig:H')
     marker='onSettled:async n=>{if(G=n,a?.onSettled?.(n),"created"===n.status){'
-    return one(s,marker,marker+'window.__desktopChannels?.finish(J);')
+    return one(s,marker,marker+'window.__desktopChannels?.finish(J,n.conversationId);')
 
 def patch_local_picker(s):
     # Keep native discovery, filtering, default selection and menu for every channel.
+    s=one(s,'eS=n("auBd"),eA=n("n4Hy")','eS=n("auBd"),providerState=n("Klvb"),eA=n("n4Hy")')
     s=one(s,'ng=tj?.model??','ng=channelDraft?.model??tj?.model??')
     s=one(s,'{catalog:nI,isEnabled:nE}=eS.W(', '{catalog:nativeCatalog,isEnabled:nE}=eS.W(')
     s=one(s,'{data:nS,status:nA,isEnabled:nC,isFetching:nP,refetch:nL}=i.S(eS.z,nI,{enabled:nE}),',
-        'nI=y.useMemo(()=>channelDraft?{...nativeCatalog,desktopProvider:channelDraft.id,teamCatalog:null}:nativeCatalog,'
-        '[nativeCatalog,channelDraft?.id]),'
+        'uProvider=u.N(i.W(providerState.j,t)),'
+        'threadChoice=y.useSyncExternalStore(cb=>{window.addEventListener("desktop-channel-change",cb);'
+        'return ()=>window.removeEventListener("desktop-channel-change",cb)},'
+        '()=>window.__desktopChannels?.threadProvider(t)),'
+        'catalogProvider=channelDraft?.id??(tV==="local"&&t!=null?threadChoice??(uProvider?.startsWith("desktop_account_")?uProvider:null):null),'
+        'nI=y.useMemo(()=>catalogProvider?{...nativeCatalog,desktopProvider:catalogProvider,teamCatalog:null,conversationId:t}:nativeCatalog,'
+        '[nativeCatalog,catalogProvider,t]),'
         '{data:nS,status:nA,isEnabled:nC,isFetching:nP,refetch:nL}=i.S(eS.z,nI,{enabled:nE}),')
     s=one(s,'function nj(){return!nP&&','y.useEffect(()=>{if(channelDraft&&!channelDraft.model&&nS?.defaultModel?.model)'
         'channelDraft.remember(nS.models.find(row=>row.model===channelDraft.preferredModel)?.model??'

@@ -39,11 +39,11 @@ draft = between(sidebar,'let v=null==t?void 0:{chatGptProjectId:t,sidebarProject
 picker = between(local,'function e3(props){','function OriginalLocalPicker')
 assert 'eu=window.__desktopChannels?.apply(J,i,t)??i,ec,ed=' in start
 assert 'customModel(ng,t6)' not in local
-assert 'desktopProvider:channelDraft.id' in local and 'channelDraft.remember(nS.models.find' in local
+assert 'desktopProvider:catalogProvider' in local and 'channelDraft.remember(nS.models.find' in local
 assert 'E=channelProvider??' in start
 assert 'model/list' not in Path(__file__).with_name('picker.js').read_text()
 assert 'window.__desktopChannels?.bind(draftId)' in start
-assert 'window.__desktopChannels?.finish(J)' in start
+assert 'window.__desktopChannels?.finish(J,n.conversationId)' in start
 script = """
 const assert=require('node:assert/strict');
 for(const model of ['openai','desktop_account_2','relay-model']){
@@ -104,9 +104,9 @@ print('provider quota isolation passed')
 catalog = between(start.split('auBd:(function', 1)[1], 'D=i.O(E.u,', ',{key:e=>JSON.stringify(e)})')
 script = """
 const assert=require('node:assert/strict');
-const f={c:()=>false},d={D:1},I={},C={},b={},A={i:()=>[]},k={o:(...args)=>args},
+let last;const f={c:()=>false},d={D:1},I={},C={},b={},A={i:()=>[]},k={o:(...args)=>args},
  S={D:{}},P={},w={},N={},M={},o={b:()=>false},x={},u={V:()=>({sendRequest:async(method,p)=>{
- assert.equal(method,'model/list');return {data:[p.modelProvider]};
+ assert.equal(method,'model/list');last=p;return {data:[p.modelProvider]};
 }})};
 const factory=CATALOG;
 const keys=new Set();
@@ -119,6 +119,14 @@ const keys=new Set();
   keys.add(JSON.stringify(query.queryKey));
  }
  assert.equal(keys.size,3);
+ for(const conversationId of ['main','second']){
+  const query=factory({hostId:'local',desktopProvider:'openai',conversationId,enabledReasoningEfforts:[]},
+   {get:key=>key===1?['local']:{},queryClient:{getQueryData:()=>null}});
+  await query.queryFn({signal:{throwIfAborted(){}},queryKey:query.queryKey});
+  assert.equal(last.desktopThread,conversationId);
+  keys.add(JSON.stringify(query.queryKey));
+ }
+ assert.equal(keys.size,5);
  console.log('native model query routing passed');
 })().catch(e=>{console.error(e);process.exitCode=1});
 """

@@ -185,6 +185,11 @@ async function draftModels(){
  assert.equal(first.config.model,'hidden');
  assert.equal(first.collaborationMode.settings.model,'hidden');
  assert.equal(picker.draft('second').model,null);
+ picker.finish('first','thread-2');
+ assert.equal(picker.draft('first'),undefined);
+ assert.equal(picker.threadProvider('thread-2'),'desktop_account_2');
+ assert.equal(picker.threadProvider('thread-1'),undefined);
+ assert.equal(picker.draft('second').model,null);
  console.log('draft model selection passed');
 }
 setupDialog().then(draftModels).catch(error=>{console.error(error);process.exitCode=1});
