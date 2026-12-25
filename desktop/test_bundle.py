@@ -39,7 +39,7 @@ draft = between(sidebar,'let v=null==t?void 0:{chatGptProjectId:t,sidebarProject
 picker = between(local,'function e3(props){','function OriginalLocalPicker')
 assert 'eu=window.__desktopChannels?.apply(J,i,t)??i,ec,ed=' in start
 assert 'customModel(ng,t6)' not in local
-assert 'desktopProvider:channelDraft.id' in local and 'channelDraft.remember(nS.defaultModel.model)' in local
+assert 'desktopProvider:channelDraft.id' in local and 'channelDraft.remember(nS.models.find' in local
 assert 'E=channelProvider??' in start
 assert 'model/list' not in Path(__file__).with_name('picker.js').read_text()
 assert 'window.__desktopChannels?.bind(draftId)' in start
@@ -123,3 +123,21 @@ const keys=new Set();
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
 subprocess.run([node],input=script.replace('CATALOG',catalog),text=True,check=True)
+
+# Do not override the native selection or use a stale local preference.
+effect = between(local, 'y.useEffect(()=>{if(channelDraft', '},[channelDraft,nS]);function nj()')
+script = '''
+const assert=require('node:assert/strict');
+function initial(preferredModel,model){
+ let selected=model;
+ const channelDraft={preferredModel,model,remember:m=>selected=m};
+ const nS={models:[{model:'supported'}],defaultModel:{model:'default'}};
+ if(channelDraftEFFECT
+ return selected;
+}
+assert.equal(initial('supported'),'supported');
+assert.equal(initial('old'),'default');
+assert.equal(initial(undefined),'default');
+assert.equal(initial('supported','manual'),'manual');
+'''
+subprocess.run([node],input=script.replace('EFFECT',effect),text=True,check=True)

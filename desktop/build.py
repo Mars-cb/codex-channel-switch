@@ -32,7 +32,7 @@ def channels():
     for path in sorted((ROOT/'relays').glob('*.json')):
         entry=json.loads(path.read_text())
         if any(c['id']==entry['id'] for c in items):raise RuntimeError('Duplicate desktop provider')
-        items.append({k:entry[k] for k in ('id','name')})
+        items.append(dict(id=entry['id'],name=entry['name'],preferredModel=entry.get('model')))
     return items
 def one(s,a,b):
     if s.count(a)!=1:raise RuntimeError('Unsupported desktop bundle: '+a[:45])
@@ -97,7 +97,8 @@ def patch_local_picker(s):
         '[nativeCatalog,channelDraft?.id]),'
         '{data:nS,status:nA,isEnabled:nC,isFetching:nP,refetch:nL}=i.S(eS.z,nI,{enabled:nE}),')
     s=one(s,'function nj(){return!nP&&','y.useEffect(()=>{if(channelDraft&&!channelDraft.model&&nS?.defaultModel?.model)'
-        'channelDraft.remember(nS.defaultModel.model)},[channelDraft,nS]);function nj(){return!nP&&')
+        'channelDraft.remember(nS.models.find(row=>row.model===channelDraft.preferredModel)?.model??'
+        'nS.defaultModel.model)},[channelDraft,nS]);function nj(){return!nP&&')
     s=one(s,'let i=()=>{w.I(tE,l,{model:nF','let i=()=>{channelDraft?.remember(e);w.I(tE,l,{model:nF')
     marker='function e3({serviceTierDefaults:e,conversationId:t,hasThreadResumeFailed:n=!1,'
     return one(s,marker,'''function e3(props){
@@ -114,7 +115,7 @@ def patch_local_picker(s):
             return (0,l.jsxs)("span",{className:"inline-flex min-w-0 items-center",children:[
                 (0,l.jsx)("button",{type:"button",title:"切换账号或中转",className:cls,
                     children:choice.name,onClick:()=>window.__desktopChannels.select(id)}),
-                (0,l.jsx)(OriginalLocalPicker,{...props,channelDraft:{id:choice.id,model:choice.model,
+                (0,l.jsx)(OriginalLocalPicker,{...props,channelDraft:{id:choice.id,model:choice.model,preferredModel:choice.preferredModel,
                     remember:model=>window.__desktopChannels.rememberModel(id,choice,model)}},choice.id)
             ]})
         }
