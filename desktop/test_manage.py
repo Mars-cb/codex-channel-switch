@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,HOME=tmp):
     manage.STORE=home/'relays'
     proxy.EXTENSION=build.ROOT=home
     build.MODELS=home/'models.json'
-    manage.add_relay('Test','https://example.com/v1','test','dummy-key')
+    manage.add_relay('Test','https://example.com/v1','dummy-key')
     env={}
     args=proxy.relay_args(env)
     assert 'dummy-key' not in str(args)+str(build.channels())
@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,HOME=tmp):
     assert next(manage.STORE.iterdir()).stat().st_mode & 0o777==0o600
     for url in ('http://example.com','https://u:p@example.com','https://example.com?key=test'):
         try:
-            manage.add_relay('Other',url,'test','dummy-key')
+            manage.add_relay('Other',url,'dummy-key')
         except ValueError:
             pass
         else:
@@ -53,11 +53,12 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,HOME=tmp):
     manage.STORE=home/'.codex/desktop-extensions/channel-switch/relays'
     manage.STORE.parent.mkdir(parents=True)
     (home/'.codex/config.toml').write_text('')
-    manage.add_relay('Test','https://example.com/v1','demo','dummy-key')
+    manage.add_relay('Test','https://example.com/v1','dummy-key')
     (home/'.codex-account2').mkdir()
     (home/'.codex-account2/auth.json').write_text('{}')
     relay,account=cli_bridge.entries('demo')
-    opts,env=cli_bridge.launch(relay['id'],'demo')
+    opts,env=cli_bridge.launch(relay['id'],relay['model'])
+    assert not any(x.startswith('model=') for x in opts)
     assert 'dummy-key' not in str(opts)+str(relay)
     assert env['CODEX_CLI_CHANNEL_TOKEN']=='dummy-key'
     opts,env=cli_bridge.launch(account['id'],'demo')
@@ -81,29 +82,10 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,HOME=tmp):
     encrypted=subprocess.check_output(['openssl','pkeyutl','-encrypt','-pubin','-keyform','DER',
         '-inkey',str(pem),'-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256',
         '-pkeyopt','rsa_mgf1_md:sha256'],input=b'dummy-secret')
-    request=dict(desktopSetup='saveRelay',name='demo',url='https://example.com/v1',model='demo',
+    request=dict(desktopSetup='saveRelay',name='demo',url='https://example.com/v1',
                  sealed=base64.b64encode(encrypted).decode())
-    query=dict(request,desktopSetup='relayModels')
-    with patch('http.client.HTTPSConnection') as transport:
-        conn=transport.return_value
-        result=conn.getresponse.return_value
-        result.status=200
-        result.read.return_value=b'{"data":[{"id":"demo"},{"id":"demo"},{"id":"other"}]}'
-        router.request({'id':123,'method':'account/rateLimits/read','params':query})
-        source,reply=router.events.get(timeout=5)
-        assert source=='relayModels' and reply=={'id':123,'result':{'models':['demo','other']}}
-        conn.request.assert_called_once_with('GET','/v1/models',headers={'Authorization':'Bearer dummy-secret','Accept':'application/json'})
-        for code in (302,401,503):
-            result.status=code
-            conn.request.reset_mock()
-            response=router.relay_setup(query)
-            assert str(code) in response['message'] and 'dummy-secret' not in str(response)
-            assert conn.request.call_count==1
-        result.status=200
-        result.read.return_value=b'{"data":[]}'
-        assert not router.relay_setup(query).get('models')
-        assert not (home/'relays').exists()
     assert router.relay_setup(request)['saved']
+    assert 'model' not in json.loads(next((home/'relays').glob('*.json')).read_text())
     assert not router.relay_setup(request)['saved']
     assert json.loads(next((home/'relays').glob('*.json')).read_text())['secret']=='dummy-secret'
     router.relay_key.cleanup()

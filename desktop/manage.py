@@ -1,5 +1,4 @@
 """Local desktop-only channel setup. No secrets pass through renderer RPC."""
-import http.client
 import json
 import os
 import re
@@ -19,7 +18,7 @@ def relays():
         yield json.loads(path.read_text())
 
 
-def relay_address(url, secret):
+def add_relay(name, url, secret):
     address = urlsplit(url)
     local = address.hostname in ('localhost','127.0.0.1','::1')
     if (not address.hostname or address.username is not None or address.query or address.fragment
@@ -30,46 +29,10 @@ def relay_address(url, secret):
         address.port
     except ValueError:
         raise ValueError('端口号无效。') from None
+    if not name or len(name)>80:
+        raise ValueError('请填写有效服务名称。')
     if not secret or not secret.isascii() or not secret.isprintable():
         raise ValueError('请填写有效 API Key。')
-    return address
-
-
-def relay_models(url, secret):
-    address = relay_address(url, secret)
-    transport = http.client.HTTPSConnection if address.scheme == 'https' else http.client.HTTPConnection
-    conn = transport(address.hostname, address.port, timeout=6)
-    try:
-        # Never forward a bearer token to a redirect target.
-        conn.request('GET', address.path.rstrip('/') + '/models',
-                     headers={'Authorization': 'Bearer ' + secret, 'Accept': 'application/json'})
-        response = conn.getresponse()
-        if response.status != 200:
-            raise ValueError(f'模型查询返回 HTTP {response.status}，请检查地址和密钥后重试。')
-        raw = response.read(1048577)
-        if len(raw) > 1048576:
-            raise ValueError('模型列表过大，请检查中转服务。')
-        data = json.loads(raw)
-    except (http.client.HTTPException, OSError, UnicodeError, json.JSONDecodeError):
-        raise ValueError('无法读取模型列表，请检查连接后重试。') from None
-    finally:
-        conn.close()
-    rows = data.get('data') if isinstance(data, dict) else data
-    models = {}
-    if isinstance(rows, list):
-        for row in rows:
-            model = row.get('id') if isinstance(row, dict) else row
-            if isinstance(model, str) and re.fullmatch(r'[A-Za-z0-9_.:/-]{1,120}', model):
-                models[model] = None
-    if not models:
-        raise ValueError('未找到可选模型，请确认服务支持 /models。')
-    return list(models)
-
-
-def add_relay(name, url, model, secret):
-    relay_address(url, secret)
-    if not name or len(name)>80 or not re.fullmatch(r'[A-Za-z0-9_.:/-]{1,120}',model):
-        raise ValueError('请填写服务名称和有效模型名。')
     STORE.mkdir(mode=0o700,exist_ok=True)
     cfg=tomllib.loads((Path.home()/'.codex/config.toml').read_text())
     providers=cfg.get('model_providers',{})
@@ -80,7 +43,7 @@ def add_relay(name, url, model, secret):
     if key in providers:
         raise ValueError('渠道标识冲突，请重试。')
     with tempfile.NamedTemporaryFile(dir=STORE,mode='w',delete=False) as f:
-        json.dump(dict(id=key,name=name,url=url,model=model,secret=secret),f)
+        json.dump(dict(id=key,name=name,url=url,secret=secret),f)
     os.replace(f.name,STORE/(key+'.json'))
 
 

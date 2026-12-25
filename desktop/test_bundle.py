@@ -38,7 +38,10 @@ def between(text, left, right):
 draft = between(sidebar,'let v=null==t?void 0:{chatGptProjectId:t,sidebarProjectChat:!0};','if(null==g&&"chatgpt"')
 picker = between(local,'function e3(props){','function OriginalLocalPicker')
 assert 'eu=window.__desktopChannels?.apply(J,i,t)??i,ec,ed=' in start
-assert 'customModel(ng,t6)' in local
+assert 'customModel(ng,t6)' not in local
+assert 'desktopProvider:channelDraft.id' in local and 'channelDraft.remember(nS.defaultModel.model)' in local
+assert 'E=channelProvider??' in start
+assert 'model/list' not in Path(__file__).with_name('picker.js').read_text()
 assert 'window.__desktopChannels?.bind(draftId)' in start
 assert 'window.__desktopChannels?.finish(J)' in start
 script = """
@@ -56,14 +59,10 @@ for(const model of ['openai','desktop_account_2','relay-model']){
  function picker(props){PICKER;
  const [account,selector]=picker({}).children;
  account.onClick();assert.deepEqual(clicked,['account',42]);
- if(model==='relay-model'){assert.equal(selector.children,model);assert(!selector.onClick)}
- else{
-   assert.equal(selector.type,AccountPicker);
-   const native=AccountPicker(selector);
-   assert.equal(native.type,OriginalLocalPicker);
-   assert.equal(native.channelDraft.model,model);
-   assert(!selector.onClick);
- }
+ assert.equal(selector.type,OriginalLocalPicker);
+ assert.equal(selector.channelDraft.id,model);
+ assert.equal(selector.channelDraft.model,model);
+ assert(!selector.onClick);
  }
 """
 script=script.replace('DRAFT',draft).replace('PICKER',picker)
@@ -84,9 +83,6 @@ test="""
 const assert=require('node:assert/strict'),window={};
 PICKER_CODE
 const api=window.__desktopChannels,ix='local',rn='local',oA={value:{}},lM='thread';
-assert(!api.customModel('same','openai'));
-assert(!api.customModel('same','desktop_account_2'));
-assert(api.customModel('same','relay'));
 const o1='usage-limit,reserve-limit,read-only-ssh-chat',q={y:()=>true},n6={},accountRate={};
 for(const [modelProvider,expected] of [['relay',true],['openai',false],[undefined,false]]){
  const channelThread={modelProvider},channelRelay=((subscribe,read)=>read())(RELAY);
@@ -103,3 +99,27 @@ stub=Path(__file__).with_name('picker.js').read_text().replace('__CHANNELS__',
 test=test.replace('PICKER_CODE',stub).replace('RELAY',relay).replace('RATE',rate).replace('REASONS',reasons)
 subprocess.run([node],input=test,text=True,check=True)
 print('provider quota isolation passed')
+
+# Execute the native query factory with a local transport double.
+catalog = between(start.split('auBd:(function', 1)[1], 'D=i.O(E.u,', ',{key:e=>JSON.stringify(e)})')
+script = """
+const assert=require('node:assert/strict');
+const f={c:()=>false},d={D:1},I={},C={},b={},A={i:()=>[]},k={o:(...args)=>args},
+ S={D:{}},P={},w={},N={},M={},o={b:()=>false},x={},u={V:()=>({sendRequest:async(method,p)=>{
+ assert.equal(method,'model/list');return {data:[p.modelProvider]};
+}})};
+const factory=CATALOG;
+const keys=new Set();
+(async()=>{
+ for(const provider of ['openai','desktop_account_2','desktop_relay_local']){
+  const query=factory({hostId:'local',desktopProvider:provider,enabledReasoningEfforts:[]},
+   {get:key=>key===1?['local']:{},queryClient:{getQueryData:()=>null}});
+  const result=await query.queryFn({signal:{throwIfAborted(){}},queryKey:query.queryKey});
+  assert.deepEqual(result.data,[provider]);
+  keys.add(JSON.stringify(query.queryKey));
+ }
+ assert.equal(keys.size,3);
+ console.log('native model query routing passed');
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+subprocess.run([node],input=script.replace('CATALOG',catalog),text=True,check=True)

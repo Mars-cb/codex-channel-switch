@@ -28,13 +28,11 @@ def channels():
         items.append(dict(id=key,name='codex'+number,model=model or account,account=True))
     for key,val in config.get('model_providers',{}).items():
         if key=='openai':continue
-        model=saved.get(key) or (config.get('model','') if config.get('model_provider')==key else '')
-        if not model:raise RuntimeError('渠道 '+key+' 未配置默认模型；请打开渠道面板新增或选择一次。')
-        items.append({'id':key,'name':val.get('name') or key,'model':model})
+        items.append({'id':key,'name':val.get('name') or key})
     for path in sorted((ROOT/'relays').glob('*.json')):
         entry=json.loads(path.read_text())
         if any(c['id']==entry['id'] for c in items):raise RuntimeError('Duplicate desktop provider')
-        items.append({k:entry[k] for k in ('id','name','model')})
+        items.append({k:entry[k] for k in ('id','name')})
     return items
 def one(s,a,b):
     if s.count(a)!=1:raise RuntimeError('Unsupported desktop bundle: '+a[:45])
@@ -73,6 +71,12 @@ def patch_profile(s):
         (0,l.jsx)("div",{ref:window.__desktopChannels?.quotaRef(eV,quotaRpc)})]}):nb,''')
 
 def patch_start(s):
+    # Scope the official model query and its cache to the selected draft provider.
+    s=one(s,'teamCatalog:l,conversationId:s},{get:c,queryClient:m,scope:g}',
+        'teamCatalog:l,conversationId:s,desktopProvider:channelProvider},{get:c,queryClient:m,scope:g}')
+    s=one(s,'E=null==s||null!=l||h.C(r)?void 0:function(e,t)',
+        'E=channelProvider??(null==s||null!=l||h.C(r)?void 0:function(e,t)')
+    s=one(s,'}(c,{hostId:r,threadId:s}),O=f.c(v,E)','}(c,{hostId:r,threadId:s})),O=f.c(v,E)')
     # The renderer owns the draft ID. Carry the choice over IPC in native config.
     marker='function D(e,t,n){l.h(e,{kind:"chat",clientThreadId:e.get(x.R,C.L(e.get,t)),'
     s=one(s,marker,'''function D(e,t,n){const draftId=e.get(x.R,C.L(e.get,t));
@@ -85,21 +89,15 @@ def patch_start(s):
     return one(s,marker,marker+'window.__desktopChannels?.finish(J);')
 
 def patch_local_picker(s):
-    s=one(s,'eC=n("acXn"),eP=n("LqAV")','eC=n("acXn"),draftModelRpc=n("tR6j"),eP=n("LqAV")')
-    # t6 is the current thread's provider, not the global default.
-    if s.count('t6=u.L(i.W(x.j,t))')!=1:raise RuntimeError('Unsupported model picker provider')
-    marker='return tJ&&!l0?(0,l.jsx)(eD.T,{className:'
-    s=one(s,marker,'''if(null!=t&&window.__desktopChannels?.customModel(ng,t6))
-        return (0,l.jsx)("span",{className:"px-2 text-sm",children:ng});
-    '''+marker)
-    # Keep the native menu, its selection callback and reasoning controls.
+    # Keep native discovery, filtering, default selection and menu for every channel.
     s=one(s,'ng=tj?.model??','ng=channelDraft?.model??tj?.model??')
+    s=one(s,'{catalog:nI,isEnabled:nE}=eS.W(', '{catalog:nativeCatalog,isEnabled:nE}=eS.W(')
     s=one(s,'{data:nS,status:nA,isEnabled:nC,isFetching:nP,refetch:nL}=i.S(eS.z,nI,{enabled:nE}),',
-        '{data:nativeData,status:nA,isEnabled:nC,isFetching:nP,refetch:nL}=i.S(eS.z,nI,{enabled:nE}),'
-        'nS=channelDraft?{...nativeData,models:channelDraft.models}:nativeData,')
-    # The default profile's reserve-only mode must not replace the draft catalog.
-    s=one(s,'tv=t5&&!nv','tv=!channelDraft&&t5&&!nv')
-    s=one(s,'tx=nk?tw?.filter','tx=!channelDraft&&nk?tw?.filter')
+        'nI=y.useMemo(()=>channelDraft?{...nativeCatalog,desktopProvider:channelDraft.id,teamCatalog:null}:nativeCatalog,'
+        '[nativeCatalog,channelDraft?.id]),'
+        '{data:nS,status:nA,isEnabled:nC,isFetching:nP,refetch:nL}=i.S(eS.z,nI,{enabled:nE}),')
+    s=one(s,'function nj(){return!nP&&','y.useEffect(()=>{if(channelDraft&&!channelDraft.model&&nS?.defaultModel?.model)'
+        'channelDraft.remember(nS.defaultModel.model)},[channelDraft,nS]);function nj(){return!nP&&')
     s=one(s,'let i=()=>{w.I(tE,l,{model:nF','let i=()=>{channelDraft?.remember(e);w.I(tE,l,{model:nF')
     marker='function e3({serviceTierDefaults:e,conversationId:t,hasThreadResumeFailed:n=!1,'
     return one(s,marker,'''function e3(props){
@@ -112,32 +110,15 @@ def patch_local_picker(s):
         if(choice&&scope.placement!=="side"&&props.conversationId==null){
             const id=scope.clientThreadId!=null&&window.__desktopChannels.draft(scope.clientThreadId)
                 ?scope.clientThreadId:undefined;
-            const account=choice.account||choice.id==="openai";
             const cls="rounded-lg px-2 py-1 text-sm hover:bg-token-bg-secondary";
             return (0,l.jsxs)("span",{className:"inline-flex min-w-0 items-center",children:[
                 (0,l.jsx)("button",{type:"button",title:"切换账号或中转",className:cls,
                     children:choice.name,onClick:()=>window.__desktopChannels.select(id)}),
-                account?(0,l.jsx)(AccountPicker,{original:props,choice,id,context},choice.id)
-                    :(0,l.jsx)("span",{className:"px-2 text-sm",title:"中转配置的模型",children:choice.model})
+                (0,l.jsx)(OriginalLocalPicker,{...props,channelDraft:{id:choice.id,model:choice.model,
+                    remember:model=>window.__desktopChannels.rememberModel(id,choice,model)}},choice.id)
             ]})
         }
         return (0,l.jsx)(OriginalLocalPicker,props)
-    }function AccountPicker({original,choice,id,context}){
-        const [models,setModels]=y.useState(null);
-        const [retry,setRetry]=y.useState(0);
-        y.useEffect(()=>{
-            let active=true;
-            window.__desktopChannels.accountModels(choice.id,context,draftModelRpc).then(
-                rows=>{if(active)setModels(rows)},
-                ()=>{if(active)setModels([])}
-            );
-            return ()=>{active=false}
-        },[choice.id,context,retry]);
-        if(!models)return (0,l.jsx)("span",{children:"正在读取模型…"});
-        if(!models.length)return (0,l.jsx)("button",{type:"button",children:"重新读取模型",
-            onClick:()=>{setModels(null);setRetry(v=>v+1)}});
-        return (0,l.jsx)(OriginalLocalPicker,{...original,channelDraft:{models,model:choice.model,
-            remember:model=>window.__desktopChannels.rememberModel(id,choice,model)}})
     }function OriginalLocalPicker({channelDraft,serviceTierDefaults:e,conversationId:t,hasThreadResumeFailed:n=!1,''')
 
 def patch_usage(s):

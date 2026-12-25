@@ -11,7 +11,7 @@ def entries(default):
     for path in sorted((home/'.codex/desktop-extensions/channel-switch/relays').glob('*.json')):
         if re.fullmatch(r'desktop_relay_[0-9a-f]{16}',path.stem):
             data=json.loads(path.read_text())
-            yield dict(id=path.stem,name=data['name'],model=data['model'])
+            yield dict(id=path.stem,name=data['name'],model=data.get('model') or 'auto')
     for path in sorted(home.glob('.codex-account[0-9]*')):
         number=path.name.removeprefix('.codex-account')
         if number.isdecimal() and (path/'auth.json').is_file():
@@ -37,6 +37,8 @@ def launch(key,model):
         raise ValueError('渠道不存在')
     path=Path.home()/'.codex/desktop-extensions/channel-switch/relays'/(key+'.json')
     data=json.loads(path.read_text())
+    if model=='auto' and not data.get('model'):
+        opts=[]
     env['CODEX_CLI_CHANNEL_TOKEN']=data['secret']
     opts+=['-c','model_provider='+json.dumps(key)]
     for field,value in dict(name=data['name'],base_url=data['url'],wire_api='responses',env_key='CODEX_CLI_CHANNEL_TOKEN').items():

@@ -24,74 +24,41 @@
     const form=textNode(node,'form','','display:grid;gap:12px');
     textNode(form,'h2','添加中转服务','font-size:17px;font-weight:600;margin:0');
     const fields=[];
-    const fieldStyle='display:block;width:100%;box-sizing:border-box;background:transparent;color:inherit;font:inherit;padding:9px 11px;margin-top:5px;border-radius:9px;border:1px solid #8886';
-    for(const [name,placeholder,type] of [['服务名称','我的中转','text'],['Responses API 基础地址','https://example.com/v1','url'],['API Key','输入密钥','password']]){
+    for(const [name,placeholder] of [['服务名称','我的中转'],['Responses API 基础地址','https://example.com/v1'],['API Key','输入密钥']]){
       const label=textNode(form,'label',name,'font-size:13px;font-weight:500');
-      const input=textNode(label,'input','',fieldStyle);
-      input.type=type;input.placeholder=placeholder;input.required=true;input.autocomplete='off';input.spellcheck=false;
+      const input=textNode(label,'input','','display:block;width:100%;box-sizing:border-box;background:transparent;color:inherit;font:inherit;padding:9px 11px;margin-top:5px;border-radius:9px;border:1px solid #8886');
+      input.type=fields.length===2?'password':fields.length===1?'url':'text';
+      input.placeholder=placeholder;input.required=true;input.autocomplete='off';input.spellcheck=false;
       fields.push(input);
     }
-    const [,address,password]=fields;
-    const modelLabel=textNode(form,'label','默认模型','font-size:13px;font-weight:500');
-    const select=textNode(modelLabel,'select','',fieldStyle);
-    modelLabel.hidden=true;
-    const status=textNode(form,'p','填好地址和密钥后自动读取模型。请确认地址可信，密钥仅保存在本机。','font-size:12px;opacity:.8;margin:0;line-height:1.6');
+    const status=textNode(form,'p','请确认地址可信。密钥以明文保存在本机，仅当前用户可读，终端菜单同步可用。','font-size:12px;opacity:.8;margin:0;line-height:1.6');
     status.setAttribute('role','status');
     const actions=textNode(form,'div','','display:flex;justify-content:flex-end;gap:8px');
     const back=textNode(actions,'button','返回','border-radius:20px;padding:8px 16px;color:inherit;background:transparent;border:1px solid #8885;cursor:pointer');
-    const save=textNode(actions,'button','检测模型','border-radius:20px;padding:8px 16px;background:var(--color-text-foreground,CanvasText);color:var(--color-background-surface,Canvas);cursor:pointer');
+    const save=textNode(actions,'button','添加服务','border-radius:20px;padding:8px 16px;background:var(--color-text-foreground,CanvasText);color:var(--color-background-surface,Canvas);cursor:pointer');
     back.type='button';save.type='submit';
     back.onclick=()=>{node.close();choose(next,setup)};
     fields[0].focus();
-    function resetModels(){
-      modelLabel.hidden=true;select.replaceChildren();
-      save.textContent='检测模型';
-    }
-    address.oninput=password.oninput=resetModels;
-    async function submit(){
+    form.onsubmit=async event=>{
+      event.preventDefault();
       if(save.disabled)return;
       const [name,url,secret]=fields.map(field=>field.value.trim());
       if(!secret||secret.length>318||!/^[!-~]+$/.test(secret)){status.textContent='请输入有效的 API Key（最多 318 字符）。';return}
-      const detect=modelLabel.hidden;
-      const model=select.value;
-      if(!detect&&!model){status.textContent='请选择模型。';return}
       save.disabled=back.disabled=true;
-      fields.forEach(field=>field.readOnly=true);
-      status.textContent=detect?'正在检测模型…':'正在保存…';
+      status.textContent='正在保存…';
       try{
         const {key}=await setup('relayKey');
         const sealed=await sealKey(key,secret);
         if(!node.open)return;
-        if(detect){
-          const result=await setup('relayModels',{url,sealed});
-          if(!node.open)return;
-          const models=result?.models||[];
-          if(!models.length){
-            save.textContent='重新检测';
-            status.textContent=result?.message||'服务未返回模型，请检查地址和密钥后重试。';
-            return;
-          }
-          select.replaceChildren();
-          for(const id of models)textNode(select,'option',id).value=id;
-          select.value=models[0];
-          modelLabel.hidden=false;
-          save.textContent='添加服务';
-          status.textContent='检测到 '+models.length+' 个模型，已自动选择默认模型。';
-          return;
-        }
-        const result=await setup('saveRelay',{name,url,model,sealed});
+        const result=await setup('saveRelay',{name,url,sealed});
         if(!result?.saved){status.textContent=result?.message||'保存失败，请检查输入。';return}
-        password.value='';
+        fields[2].value='';
         node.replaceChildren();
         textNode(node,'p','服务已添加。请完全退出客户端并重新打开，终端下次启动即可选择。');
         textNode(node,'button','完成',back.style.cssText).onclick=()=>node.close();
-      }catch{status.textContent='操作失败，请检查客户端扩展和 OpenSSL。'}
-      finally{save.disabled=back.disabled=false;fields.forEach(field=>field.readOnly=false)}
-    }
-    password.onchange=()=>{
-      if(modelLabel.hidden&&address.value&&password.value)return submit();
+      }catch{status.textContent='保存失败，请检查客户端扩展和 OpenSSL。'}
+      finally{save.disabled=back.disabled=false}
     };
-    form.onsubmit=event=>{event.preventDefault();return submit()};
   }
   function choose(next,setup){
     if(dialog?.open)return;
@@ -110,9 +77,9 @@
       b.onmouseleave=()=>b.style.background='';
       b.onclick=action;dialog.append(b);
     }
-    for(const ch of channels)button(ch.name+'  ·  '+ch.model+(ch.account?'':'  ·  '+ch.id),()=>{
+    for(const ch of channels)button(ch.name,()=>{
       dialog.close();clear();
-      pending=ch;
+      pending={...ch,model:null};
       try{next()}catch(error){clear();throw error}
       clear();
     });
@@ -129,16 +96,6 @@
     button('取消',()=>dialog.close());
     const node=dialog;node.onclose=()=>node.remove();
     document.body.append(node);node.showModal();
-  }
-  async function accountModels(provider,scope,rpc){
-    const client=rpc.V(scope,'local'),models=new Map();
-    let cursor=null;
-    do{
-      const page=await client.sendRequest('model/list',{modelProvider:provider,includeHidden:true,cursor,limit:100});
-      for(const row of page.data)if(row.model)models.set(row.model,{...row,hidden:false});
-      cursor=page.nextCursor;
-    }while(cursor);
-    return [...models.values()];
   }
   function rememberModel(id,choice,model){
     const key=id??homeId;
@@ -280,7 +237,7 @@
     }
     return refs.get(scope);
   }
-  window.__desktopChannels={accountModels,rememberModel,watch,exhausted,multi:accounts.length>1,quotaRef,updateActive,choose,current:()=>pending,
+  window.__desktopChannels={rememberModel,watch,exhausted,multi:accounts.length>1,quotaRef,updateActive,choose,current:()=>pending,
     bind(id){
       if(!pending||id==null)return;
       homeId=id;
@@ -306,15 +263,13 @@
       if(!relay||!value)return value;
       return value.split(',').filter(r=>r!=='usage-limit'&&r!=='reserve-limit').join(',');
     },
-    customModel(model,provider){
-      return channels.some(c=>c.id===provider&&!c.account&&c.id!=='openai'&&c.model===model);
-    },
     select(id){choose(()=>this.bind(id??homeId))},
     apply(id,params,host){
       const choice=drafts.get(id);
       if(!choice)return params;
       if(host!=='local'||params.sideConversation||(params.mode??'default')!=='default')
         throw Error('所选渠道只支持本地新聊天，已停止发送。');
+      if(!choice.model)throw Error('请等待客户端读取该渠道的模型，或在官方模型菜单中选择模型。');
       const mode=params.collaborationMode;
       return {...params,...(choice.id==='openai'?{}:{skipAutoTitleGeneration:true}),config:{...params.config,model_provider:choice.id,model:choice.model},
         ...(mode?{collaborationMode:{...mode,settings:{...mode.settings,model:choice.model}}}:{})};
