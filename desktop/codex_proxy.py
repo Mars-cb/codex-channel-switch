@@ -141,12 +141,21 @@ class Router:
                 '-pkeyopt','rsa_mgf1_md:sha256'],input=base64.b64decode(params['sealed'],validate=True),
                 stderr=subprocess.DEVNULL,timeout=5).decode('ascii')
         import runpy
-        add=runpy.run_path(str(EXTENSION/'manage.py'))['add_relay']
+        manager=runpy.run_path(str(EXTENSION/'manage.py'))
         try:
-            add(params['name'],params['url'],params['model'],secret)
+            if params['desktopSetup']=='relayModels':
+                return {'models':manager['relay_models'](params['url'],secret)}
+            manager['add_relay'](params['name'],params['url'],params['model'],secret)
         except ValueError as error:
             return {'saved':False,'message':str(error)}
         return {'saved':True}
+
+    def discover_models(self, key, params):
+        try:
+            result=self.relay_setup(params)
+        except Exception:
+            result={'message':'模型查询失败，请检查服务配置。'}
+        self.events.put(('relayModels',{'id':key,'result':result}))
 
     def request(self, msg):
         method = msg.get('method')
@@ -158,6 +167,9 @@ class Router:
         if method == 'initialize':
             self.init = msg
         p = msg.get('params') or {}
+        if method=='account/rateLimits/read' and p.get('desktopSetup')=='relayModels':
+            threading.Thread(target=self.discover_models,args=(key,p),daemon=True).start()
+            return
         if method=='account/rateLimits/read' and p.get('desktopSetup') in ('relayKey','saveRelay'):
             try:
                 result=self.relay_setup(p)
@@ -307,6 +319,8 @@ class Router:
                     for key,(_,targets,_) in list(self.pending.items()):
                         if profile in targets:
                             self.failure(profile,key)
+                elif profile == 'relayModels':
+                    self.emit(msg)
                 elif profile is None:
                     self.request(msg)
                 else:

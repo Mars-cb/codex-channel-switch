@@ -83,6 +83,26 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,HOME=tmp):
         '-pkeyopt','rsa_mgf1_md:sha256'],input=b'dummy-secret')
     request=dict(desktopSetup='saveRelay',name='demo',url='https://example.com/v1',model='demo',
                  sealed=base64.b64encode(encrypted).decode())
+    query=dict(request,desktopSetup='relayModels')
+    with patch('http.client.HTTPSConnection') as transport:
+        conn=transport.return_value
+        result=conn.getresponse.return_value
+        result.status=200
+        result.read.return_value=b'{"data":[{"id":"demo"},{"id":"demo"},{"id":"other"}]}'
+        router.request({'id':123,'method':'account/rateLimits/read','params':query})
+        source,reply=router.events.get(timeout=5)
+        assert source=='relayModels' and reply=={'id':123,'result':{'models':['demo','other']}}
+        conn.request.assert_called_once_with('GET','/v1/models',headers={'Authorization':'Bearer dummy-secret','Accept':'application/json'})
+        for code in (302,401,503):
+            result.status=code
+            conn.request.reset_mock()
+            response=router.relay_setup(query)
+            assert str(code) in response['message'] and 'dummy-secret' not in str(response)
+            assert conn.request.call_count==1
+        result.status=200
+        result.read.return_value=b'{"data":[]}'
+        assert not router.relay_setup(query).get('models')
+        assert not (home/'relays').exists()
     assert router.relay_setup(request)['saved']
     assert not router.relay_setup(request)['saved']
     assert json.loads(next((home/'relays').glob('*.json')).read_text())['secret']=='dummy-secret'

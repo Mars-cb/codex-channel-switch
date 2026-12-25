@@ -108,7 +108,12 @@ async function setupDialog(){
    const keys=crypto.generateKeyPairSync('rsa',{modulusLength:2048});
    api.choose(()=>assert.fail('unexpected chat'),async (value,data)=>{
      if(value==='relayKey')return {key:keys.publicKey.export({format:'der',type:'spki'}).toString('base64')};
+     if(value==='relayModels'){
+       assert(!JSON.stringify(data).includes('dummy-secret'));
+       return {models:['first','test']};
+     }
      if(value==='saveRelay'){
+       assert.equal(data.model,'test');
        assert(!JSON.stringify(data).includes('dummy-secret'));
        assert.equal(crypto.privateDecrypt({key:keys.privateKey,oaepHash:'sha256'},Buffer.from(data.sealed,'base64')).toString(),'dummy-secret');
        selected='relay';return {saved:true};
@@ -120,10 +125,19 @@ async function setupDialog(){
      const dialog=body.at(-1),form=dialog.children[0];
      assert.equal(form.tag,'form');
      const fields=form.children.filter(n=>n.tag==='label').map(n=>n.children[0]);
-     assert.equal(fields[3].type,'password');
-     fields.forEach((f,i)=>f.value=['Test','https://example.com/v1','test','dummy-secret'][i]);
+     assert.equal(fields[2].type,'password');
+     fields.slice(0,3).forEach((f,i)=>f.value=['Test','https://example.com/v1','dummy-secret'][i]);
+     await fields[2].onchange();
+     assert.equal(fields[3].tag,'select');
+     assert.equal(fields[3].value,'first');
+     assert.equal(fields[3].children.length,2);
+     fields[1].oninput();
+     assert.equal(fields[3].children.length,0);
      await form.onsubmit({preventDefault(){}});
-     assert.equal(fields[3].value,'');
+     assert.equal(fields[3].value,'first');
+     fields[3].value='test';
+     await form.onsubmit({preventDefault(){}});
+     assert.equal(fields[2].value,'');
      dialog.close();
    }
    assert.equal(selected,kind);
