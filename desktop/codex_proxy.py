@@ -2,6 +2,9 @@
 """Launch the desktop server in account mode without changing shared settings."""
 import json
 import queue
+import http.client
+import time
+from urllib.parse import urlsplit
 import re
 import tomllib
 import sqlite3
@@ -12,6 +15,7 @@ import os
 import sys
 from pathlib import Path
 
+CATALOG_READY = object()
 FALLBACK = None
 ORIGINAL = Path('__CODEX_ORIGINAL__')
 
@@ -37,11 +41,13 @@ PRIMARY = 'openai'
 EXTENSION = Path(__file__).resolve().parents[2]
 
 
-def relay_args(env):
+def relay_args(env, entries=None):
     args=[]
     for path in sorted((EXTENSION/'relays').glob('*.json')):
         entry=json.loads(path.read_text())
         key=entry['id']
+        if entries is not None:
+            entries[key] = entry
         variable='DESKTOP_CHANNEL_'+key.upper()
         env[variable]=entry['secret']
         fields={'name':entry['name'],'base_url':entry['url'],'wire_api':'responses','env_key':variable}
@@ -49,6 +55,39 @@ def relay_args(env):
             args.extend(['-c',f'model_providers.{key}.{field}='+json.dumps(value,ensure_ascii=False)])
     return args
 
+
+
+def relay_models(entry):
+    """Validate the native catalog against this relay's own authenticated model IDs."""
+    url = urlsplit(entry['url'])
+    if url.username is not None or url.query or url.fragment or not url.hostname:
+        raise ValueError('Invalid relay URL')
+    if url.scheme == 'https':
+        connection = http.client.HTTPSConnection
+    elif url.scheme == 'http' and url.hostname in ('localhost','127.0.0.1','::1'):
+        connection = http.client.HTTPConnection
+    else:
+        raise ValueError('Unsafe relay URL')
+    client = connection(url.hostname, url.port, timeout=5)
+    try:
+        # Do not follow redirects with the service credential.
+        client.request('GET', url.path.rstrip('/')+'/models',
+                       headers={'Authorization':'Bearer '+entry['secret']})
+        response = client.getresponse()
+        if response.status != 200:
+            raise ValueError('Model list unavailable')
+        rows = json.loads(response.read(2_000_000))['data']
+        return frozenset(r['id'] for r in rows if isinstance(r.get('id'),str) and r['id'])
+    finally:
+        client.close()
+
+
+def restrict_catalog(result, allowed):
+    rows = [row for row in result['data'] if row.get('model') in allowed]
+    visible = [row for row in rows if not row.get('hidden')]
+    if visible and not any(row.get('isDefault') for row in visible):
+        rows = [{**row,'isDefault':row is visible[0]} for row in rows]
+    return {**result,'data':rows}
 
 
 def pump(stream, events, source):
@@ -72,6 +111,10 @@ class Router:
         self.db = db
         db.execute('CREATE TABLE IF NOT EXISTS routes(thread TEXT PRIMARY KEY, profile TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS channel_bindings(thread TEXT PRIMARY KEY, provider TEXT NOT NULL, model TEXT)')
+        self.catalogs = {}
+        self.catalog_wait = {}
+        self.catalog_requests = {}
+        self.relays = {}
         self.starts = {}
         self.model_updates = {}
         self.routes = dict(db.execute('SELECT thread,profile FROM routes'))
@@ -82,6 +125,40 @@ class Router:
         self.approvals = {}
         self.init = None
         self.waiting = {}
+
+    def check_relay(self, provider, msg, model=None):
+        if not isinstance(provider,str) or not provider.startswith('desktop_relay_'):
+            return True
+        if not self.available(provider):
+            raise ValueError('中转已不可用。')
+        entry = json.loads((EXTENSION/'relays'/(provider+'.json')).read_text())
+        if entry != self.relays.get(provider):
+            raise ValueError('中转配置已变更，请重启客户端。')
+        expires,allowed = self.catalogs.get(provider,(0,None))
+        if time.monotonic() >= expires:
+            waiting = self.catalog_wait.setdefault(provider,[])
+            waiting.append(msg)
+            if len(waiting)==1:
+                def fetch():
+                    try:
+                        ids = relay_models(entry)
+                    except (OSError,ValueError,KeyError,TypeError,AttributeError,http.client.HTTPException):
+                        ids = None
+                    self.events.put((CATALOG_READY,(provider,ids)))
+                threading.Thread(target=fetch,daemon=True).start()
+            return False
+        if not allowed:
+            raise ValueError('无法核实中转模型列表，请检查服务地址、密钥和 /models 接口后重试。')
+        if model and model not in allowed:
+            raise ValueError('此中转未列出所选模型，请在官方模型菜单中重新选择。')
+        if msg['method']=='model/list':
+            self.catalog_requests[msg['id']] = allowed
+        return True
+
+    def catalog_ready(self, provider, ids):
+        self.catalogs[provider] = (time.monotonic()+(30 if ids else 3),ids)
+        for msg in self.catalog_wait.pop(provider):
+            self.request(msg)
 
     def binding(self, tid):
         if not tid:
@@ -159,7 +236,7 @@ class Router:
         env = os.environ.copy()
         args = desktop_args(self.args)
         if profile == PRIMARY:
-            args += relay_args(env)
+            args += relay_args(env,self.relays)
         if profile != PRIMARY:
             home = Path.home()/('.codex-account'+profile.removeprefix('desktop_account_'))
             if profile not in ACCOUNTS or not (home/'auth.json').is_file():
@@ -263,6 +340,7 @@ class Router:
         cfg = p.get('config') or {}
         # The MCP panel creates empty conversations in a separate proxy process.
         tid = p.get('threadId') or p.get('conversationId')
+        original_msg = msg
         if method == 'model/list' and 'desktopThread' in p:
             p = dict(p)
             tid = p.pop('desktopThread')
@@ -296,6 +374,12 @@ class Router:
                 if not self.available(provider):
                     raise ValueError('所选渠道不可用，已停止新建会话。')
                 model = cfg.get('model') or p.get('model')
+                if not self.check_relay(provider,original_msg,model):
+                    return
+                if not model and provider in self.relays:
+                    preferred = self.relays[provider].get('model')
+                    if preferred in self.catalogs[provider][1]:
+                        model = preferred
                 self.starts[key] = (provider,model)
                 p = {**p,'modelProvider':provider}
                 if model:
@@ -313,11 +397,17 @@ class Router:
                     p = self.scoped_params(method,tid,owner,p,binding)
                 elif method in ('turn/start','turn/steer'):
                     raise ValueError('无法确认会话渠道，请重新打开会话。')
+                if binding and method in ('turn/start','turn/steer','thread/settings/update'):
+                    model = p.get('model') if method=='thread/settings/update' else binding[1]
+                    if model and not self.check_relay(binding[0],original_msg,model):
+                        return
                 if method == 'thread/settings/update' and p.get('model'):
                     if any(t==tid for t,_ in self.model_updates.values()):
                         raise ValueError('正在切换本会话的模型，请稍后再试。')
                     self.model_updates[key] = (tid,p['model'])
                 msg = {**msg,'params':p}
+            if method=='model/list' and not self.check_relay(p.get('modelProvider'),original_msg):
+                return
         except (ValueError,OSError,sqlite3.Error) as error:
             message = str(error) if type(error) is ValueError else '无法核对会话配置，已停止发送。'
             self.emit({'id':key,'error':{'code':-32001,'message':message}})
@@ -367,6 +457,9 @@ class Router:
         if remaining:
             return
         del self.pending[key]
+        allowed = self.catalog_requests.pop(key,None)
+        if allowed is not None and isinstance(result,dict):
+            msg = {**msg,'result':restrict_catalog(result,allowed)}
         start = self.starts.pop(key,None)
         update = self.model_updates.pop(key,None)
         if 'result' in msg and update:
@@ -449,7 +542,9 @@ class Router:
         try:
             while True:
                 profile,msg = self.events.get()
-                if msg is None:
+                if profile is CATALOG_READY:
+                    self.catalog_ready(*msg)
+                elif msg is None:
                     if profile in (None,PRIMARY):
                         return
                     self.children.pop(profile,None)

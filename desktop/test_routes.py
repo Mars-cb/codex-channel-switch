@@ -173,3 +173,30 @@ assert make().binding('legacy')==(relay_id,'legacy-model')
 path.unlink()
 blocked('legacy')
 print('legacy relay recovery and removal passed')
+
+# Native model metadata is authoritative, but a relay may expose only a subset.
+entry={'id':relay_id,'url':'http://localhost:1234/v1','secret':'dummy'}
+path.write_text(proxy.json.dumps(entry))
+router.relays[relay_id]=entry
+router.remember('filtered',relay_id,'not-advertised')
+with patch.object(proxy,'relay_models',return_value=frozenset(['allowed','relay-only'])):
+    router.request(dict(id=910,method='model/list',params={'desktopThread':'filtered','modelProvider':'openai'}))
+    event,data=router.events.get(timeout=2)
+    assert event is proxy.CATALOG_READY
+    router.catalog_ready(*data)
+assert sent[-1][1]['params']=={'modelProvider':relay_id}
+rows=[{'model':'not-advertised','isDefault':True},{'model':'allowed','isDefault':False,'displayName':'Allowed'}]
+router.receive('openai',dict(id=910,result={'data':rows,'nextCursor':None}))
+assert results[-1]['result']['data']==[{'model':'allowed','isDefault':True,'displayName':'Allowed'}]
+blocked('filtered')
+before=len(sent)
+router.request(dict(id=911,method='thread/settings/update',params={'threadId':'filtered','model':'not-advertised'}))
+router.request(dict(id=912,method='thread/start',params={'modelProvider':relay_id,'model':'not-advertised'}))
+assert len(sent)==before and all('error' in r for r in results[-2:])
+router.request(dict(id=913,method='thread/settings/update',params={'threadId':'filtered','model':'allowed'}))
+router.receive('openai',dict(id=913,result={}))
+router.request(dict(id=914,method='turn/start',params={'threadId':'filtered'}))
+assert sent[-1][1]['params']['model']=='allowed'
+router.catalogs[relay_id]=(float('inf'),None)
+blocked('filtered')
+print('relay model validation passed')
