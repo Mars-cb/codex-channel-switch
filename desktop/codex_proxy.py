@@ -106,6 +106,10 @@ def relay_models(entry):
         client.close()
 
 
+# The desktop resolver discards saved efforts absent from the model menu.
+RELAY_EFFORTS = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra')
+
+
 def relay_catalog(result, allowed):
     native = {row['model']: row for row in result['data']}
     rows = []
@@ -117,7 +121,10 @@ def relay_catalog(result, allowed):
         else:
             row = dict(id=model, model=model, displayName=model, description='',
                        hidden=False, isDefault=False, upgrade=None, availabilityNux=None,
-                       supportedReasoningEfforts=[], defaultReasoningEffort='none',
+                       supportedReasoningEfforts=[
+                           dict(reasoningEffort=level, description='')
+                           for level in RELAY_EFFORTS
+                       ], defaultReasoningEffort='none',
                        inputModalities=['text'], supportsPersonality=False,
                        additionalSpeedTiers=[], serviceTiers=[])
         rows.append(row)

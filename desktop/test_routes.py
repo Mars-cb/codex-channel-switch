@@ -195,6 +195,12 @@ known, custom = results[-1]['result']['data']
 assert known == {'model':'allowed','isDefault':True,'displayName':'Allowed'}
 assert custom['id'] == custom['displayName'] == custom['model'] == 'relay-only'
 assert not custom['hidden'] and not custom['isDefault']
+assert custom['defaultReasoningEffort'] == 'none'
+assert [item['reasoningEffort'] for item in custom['supportedReasoningEfforts']] == [
+    'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+native = dict(model='known', isDefault=True, defaultReasoningEffort='low',
+              supportedReasoningEfforts=[dict(reasoningEffort='low',description='')])
+assert proxy.relay_catalog({'data':[native]}, ['known'])['data'] == [native]
 only = proxy.relay_catalog({'data':[], 'nextCursor':'more'}, ['custom'])
 assert only['data'][0]['isDefault'] and only['nextCursor'] is None
 mixed = proxy.relay_catalog({'data':[dict(model='a',hidden=True,isDefault=True)]}, ['b','a'])
