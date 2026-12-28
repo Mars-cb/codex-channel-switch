@@ -179,7 +179,7 @@ entry={'id':relay_id,'url':'http://localhost:1234/v1','secret':'dummy'}
 path.write_text(proxy.json.dumps(entry))
 router.relays[relay_id]=entry
 router.remember('filtered',relay_id,'not-advertised')
-with patch.object(proxy,'relay_models',return_value=frozenset(['allowed','relay-only'])):
+with patch.object(proxy,'relay_models',return_value=dict.fromkeys(['allowed','relay-only'])):
     router.request(dict(id=910,method='model/list',params={'desktopThread':'filtered','modelProvider':'openai'}))
     event,data=router.events.get(timeout=2)
     assert event is proxy.CATALOG_READY
@@ -187,7 +187,15 @@ with patch.object(proxy,'relay_models',return_value=frozenset(['allowed','relay-
 assert sent[-1][1]['params']=={'modelProvider':relay_id}
 rows=[{'model':'not-advertised','isDefault':True},{'model':'allowed','isDefault':False,'displayName':'Allowed'}]
 router.receive('openai',dict(id=910,result={'data':rows,'nextCursor':None}))
-assert results[-1]['result']['data']==[{'model':'allowed','isDefault':True,'displayName':'Allowed'}]
+known, custom = results[-1]['result']['data']
+assert known == {'model':'allowed','isDefault':True,'displayName':'Allowed'}
+assert custom['id'] == custom['displayName'] == custom['model'] == 'relay-only'
+assert not custom['hidden'] and not custom['isDefault']
+only = proxy.relay_catalog({'data':[], 'nextCursor':'more'}, ['custom'])
+assert only['data'][0]['isDefault'] and only['nextCursor'] is None
+mixed = proxy.relay_catalog({'data':[dict(model='a',hidden=True,isDefault=True)]}, ['b','a'])
+assert [r['model'] for r in mixed['data']] == ['b','a']
+assert not mixed['data'][1]['hidden'] and not mixed['data'][0]['isDefault']
 blocked('filtered')
 before=len(sent)
 router.request(dict(id=911,method='thread/settings/update',params={'threadId':'filtered','model':'not-advertised'}))

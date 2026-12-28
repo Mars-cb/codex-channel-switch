@@ -59,7 +59,7 @@ def relay_args(env, entries=None):
 
 
 def relay_models(entry):
-    """Validate the native catalog against this relay's own authenticated model IDs."""
+    """Keep unique authenticated model IDs in relay order."""
     url = urlsplit(entry['url'])
     if url.username is not None or url.query or url.fragment or not url.hostname:
         raise ValueError('Invalid relay URL')
@@ -78,17 +78,30 @@ def relay_models(entry):
         if response.status != 200:
             raise ValueError('Model list unavailable')
         rows = json.loads(response.read(2_000_000))['data']
-        return frozenset(r['id'] for r in rows if isinstance(r.get('id'),str) and r['id'])
+        return dict.fromkeys(r['id'] for r in rows if isinstance(r.get('id'),str) and r['id'])
     finally:
         client.close()
 
 
-def restrict_catalog(result, allowed):
-    rows = [row for row in result['data'] if row.get('model') in allowed]
-    visible = [row for row in rows if not row.get('hidden')]
-    if visible and not any(row.get('isDefault') for row in visible):
-        rows = [{**row,'isDefault':row is visible[0]} for row in rows]
-    return {**result,'data':rows}
+def relay_catalog(result, allowed):
+    native = {row['model']: row for row in result['data']}
+    rows = []
+    for model in allowed:
+        if model in native:
+            row = dict(native[model])
+            if row.get('hidden'):
+                row['hidden'] = False
+        else:
+            row = dict(id=model, model=model, displayName=model, description='',
+                       hidden=False, isDefault=False, upgrade=None, availabilityNux=None,
+                       supportedReasoningEfforts=[], defaultReasoningEffort='none',
+                       inputModalities=['text'], supportsPersonality=False,
+                       additionalSpeedTiers=[], serviceTiers=[])
+        rows.append(row)
+    if rows and not any(row.get('isDefault') for row in rows):
+        rows[0]['isDefault'] = True
+    # The relay supplies the entire list independently of native pagination.
+    return {**result, 'data': rows, 'nextCursor': None}
 
 
 def pump(stream, events, source):
@@ -557,7 +570,7 @@ class Router:
         del self.pending[key]
         allowed = self.catalog_requests.pop(key,None)
         if allowed is not None and isinstance(result,dict):
-            msg = {**msg,'result':restrict_catalog(result,allowed)}
+            msg = {**msg,'result':relay_catalog(result,allowed)}
         start = self.starts.pop(key,None)
         update = self.model_updates.pop(key,None)
         if 'result' in msg and update:
