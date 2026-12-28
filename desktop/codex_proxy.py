@@ -4,7 +4,7 @@ import json
 import queue
 import http.client
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 import re
 import tomllib
 import sqlite3
@@ -58,6 +58,24 @@ def relay_args(env, entries=None):
 
 
 
+def configured_relay(provider):
+    config = tomllib.loads((Path.home()/'.codex/config.toml').read_text())
+    item = config.get('model_providers', {}).get(provider, {})
+    if not item.get('base_url'):
+        return None
+    headers = dict(item.get('http_headers', {}))
+    for name, key in item.get('env_http_headers', {}).items():
+        if os.environ.get(key):
+            headers[name] = os.environ[key]
+    secret = item.get('experimental_bearer_token')
+    if item.get('env_key'):
+        secret = os.environ.get(item['env_key'])
+        if not secret:
+            raise ValueError('中转密钥环境变量未设置。')
+    return dict(url=item['base_url'], secret=secret, headers=headers,
+                query=item.get('query_params', {}))
+
+
 def relay_models(entry):
     """Keep unique authenticated model IDs in relay order."""
     url = urlsplit(entry['url'])
@@ -72,8 +90,13 @@ def relay_models(entry):
     client = connection(url.hostname, url.port, timeout=5)
     try:
         # Do not follow redirects with the service credential.
-        client.request('GET', url.path.rstrip('/')+'/models',
-                       headers={'Authorization':'Bearer '+entry['secret']})
+        headers = dict(entry.get('headers', {}))
+        if entry.get('secret') and not any(k.lower() == 'authorization' for k in headers):
+            headers['Authorization'] = 'Bearer ' + entry['secret']
+        path = url.path.rstrip('/') + '/models'
+        if entry.get('query'):
+            path += '?' + urlencode(entry['query'])
+        client.request('GET', path, headers=headers)
         response = client.getresponse()
         if response.status != 200:
             raise ValueError('Model list unavailable')
@@ -189,13 +212,21 @@ class Router:
         self.waiting = {}
 
     def check_relay(self, provider, msg, model=None):
-        if not isinstance(provider,str) or not provider.startswith('desktop_relay_'):
+        if not isinstance(provider,str) or provider == PRIMARY or provider in ACCOUNTS:
             return True
-        if not self.available(provider):
-            raise ValueError('中转已不可用。')
-        entry = json.loads((EXTENSION/'relays'/(provider+'.json')).read_text())
-        if entry != self.relays.get(provider):
-            raise ValueError('中转配置已变更，请重启客户端。')
+        if provider.startswith('desktop_relay_'):
+            if not self.available(provider):
+                raise ValueError('中转已不可用。')
+            entry = json.loads((EXTENSION/'relays'/(provider+'.json')).read_text())
+            if entry != self.relays.get(provider):
+                raise ValueError('中转配置已变更，请重启客户端。')
+        else:
+            # Keep existing TOML sessions usable even during a catalog outage.
+            if msg['method'] != 'model/list':
+                return True
+            entry = configured_relay(provider)
+            if entry is None:
+                return True
         expires,allowed = self.catalogs.get(provider,(0,None))
         if time.monotonic() >= expires:
             waiting = self.catalog_wait.setdefault(provider,[])

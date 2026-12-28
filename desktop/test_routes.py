@@ -21,6 +21,7 @@ sent,results=[],[]
 
 def make():
     router=proxy.Router(['app-server'],db)
+    router.catalogs['relay']=(float('inf'),{'relay','gamma','delta'})
     router.write=lambda profile,msg:sent.append((profile,msg))
     router.emit=results.append
     return router
@@ -83,7 +84,10 @@ for i,profile in enumerate((second,third,'openai','relay'),50):
     assert request['params']=={**params,'modelProvider':'relay' if profile=='relay' else 'openai'}
     assert params['modelProvider']==profile
     router.receive(target,{'id':i,'result':{'data':[{'model':profile}]}})
-    assert results[-1]['result']['data']==[{'model':profile}]
+    if profile == 'relay':
+        assert {r['model'] for r in results[-1]['result']['data']} == {'relay','gamma','delta'}
+    else:
+        assert results[-1]['result']['data']==[{'model':profile}]
 before=len(sent)
 router.request({'id':55,'method':'model/list','params':{'modelProvider':'desktop_account_99'}})
 assert len(sent)==before and results[-1]['error']['code']==-32001
@@ -174,7 +178,7 @@ path.unlink()
 blocked('legacy')
 print('legacy relay recovery and removal passed')
 
-# Native model metadata is authoritative, but a relay may expose only a subset.
+# Relay IDs determine membership, native rows supply metadata.
 entry={'id':relay_id,'url':'http://localhost:1234/v1','secret':'dummy'}
 path.write_text(proxy.json.dumps(entry))
 router.relays[relay_id]=entry
@@ -208,3 +212,22 @@ assert sent[-1][1]['params']['model']=='allowed'
 router.catalogs[relay_id]=(float('inf'),None)
 blocked('filtered')
 print('relay model validation passed')
+
+config.write_text('[model_providers.company]\nbase_url="https://example.org/v1"\nenv_key="TEST_COMPANY_KEY"')
+router.remember('company-chat','company','custom')
+with patch.dict(os.environ,TEST_COMPANY_KEY='dummy'), patch.object(proxy.http.client,'HTTPSConnection') as client:
+    response = client.return_value.getresponse.return_value
+    response.status = 200
+    response.read.return_value = b'{"data":[{"id":"custom"},{"id":"other"},{"id":"custom"}]}'
+    for key, params in [(920,dict(modelProvider='company')),
+                        (921,dict(modelProvider='openai',desktopThread='company-chat'))]:
+        router.request(dict(id=key,method='model/list',params=params))
+        if key == 920:
+            event,data=router.events.get(timeout=2)
+            assert event is proxy.CATALOG_READY
+            router.catalog_ready(*data)
+        assert sent[-1][1]['params']==dict(modelProvider='company')
+        router.receive('openai',dict(id=key,result={'data':[{'model':'gpt'}]}))
+        assert [r['model'] for r in results[-1]['result']['data']]==['custom','other']
+    client.return_value.request.assert_called_once_with('GET','/v1/models',headers={'Authorization':'Bearer dummy'})
+print('TOML relay draft, history and cache passed')
