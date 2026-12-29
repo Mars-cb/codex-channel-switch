@@ -196,13 +196,15 @@ def delete_local(home, tid, key, events):
 
 
 class Router:
-    """Keep login state in the original servers. Store only channel identifiers and model names."""
+    """Keep login state in the original servers. Store channel bindings and reasoning preferences."""
 
     def __init__(self, args, db):
         self.args = args
         self.db = db
         db.execute('CREATE TABLE IF NOT EXISTS routes(thread TEXT PRIMARY KEY, profile TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS channel_bindings(thread TEXT PRIMARY KEY, provider TEXT NOT NULL, model TEXT)')
+        db.execute('CREATE TABLE IF NOT EXISTS channel_efforts(thread TEXT PRIMARY KEY, model TEXT, effort TEXT NOT NULL)')
+        self.effort_updates = {}
         self.catalogs = {}
         self.catalog_wait = {}
         self.catalog_requests = {}
@@ -276,6 +278,26 @@ class Router:
                 self.db.execute('UPDATE channel_bindings SET model=? WHERE thread=? AND provider=? AND model IS NULL',
                                 (model,tid,provider))
 
+    def saved_effort(self, tid, owner, model):
+        saved = self.db.execute('SELECT effort FROM channel_efforts WHERE thread=? AND model IS ?',
+                                (tid,model)).fetchone()
+        if saved:
+            return saved[0]
+        # Bootstrap existing chats before resume can replace their indexed effort.
+        folder = '.codex' if owner == PRIMARY else '.codex-account'+owner.removeprefix('desktop_account_')
+        path = Path.home()/folder/'state_5.sqlite'
+        if not path.is_file():
+            return None
+        db = sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=1)
+        try:
+            if 'reasoning_effort' not in {r[1] for r in db.execute('PRAGMA table_info(threads)')}:
+                return None
+            row = db.execute('SELECT reasoning_effort FROM threads WHERE id=? AND model=?',
+                             (tid,model)).fetchone()
+            return row[0] if row and row[0] in RELAY_EFFORTS else None
+        finally:
+            db.close()
+
     def previous(self, tid, owner):
         # Older conversations predate channel_bindings. Read only their native metadata.
         if owner != PRIMARY and owner not in ACCOUNTS:
@@ -318,6 +340,9 @@ class Router:
             p = {**p,'modelProvider':native}
             if model:
                 p['model'] = model
+            effort = self.saved_effort(tid, owner, model)
+            if effort:
+                cfg = {**cfg, 'model_reasoning_effort':effort}
             if cfg:
                 p['config'] = {**cfg,'model_provider':native,**({'model':model} if model else {})}
         if method == 'turn/start':
@@ -577,6 +602,12 @@ class Router:
                 if ids:
                     targets[profile] = {**msg,'params':{**p,'includedThreadIds':ids[-100:]}}
         if 'id' in msg:
+            if method in ('thread/settings/update','turn/start','thread/resume') and tid:
+                settings = (p.get('collaborationMode') or {}).get('settings') or {}
+                effort = (settings.get('reasoning_effort') or p.get('effort') or
+                          p.get('reasoningEffort') or (p.get('config') or {}).get('model_reasoning_effort'))
+                if effort in RELAY_EFFORTS:
+                    self.effort_updates[key] = (tid,effort)
             self.pending[key] = (method,set(targets),{})
         for profile,request in targets.items():
             try:
@@ -628,6 +659,14 @@ class Router:
                 self.emit({'id':key,'error':{'code':-32001,'message':'返回渠道与会话绑定不符。'}})
                 return
             self.remember(tid,provider,model)
+        preference = self.effort_updates.pop(key,None)
+        if 'result' in msg and preference:
+            thread_id, effort = preference
+            binding = self.binding(thread_id)
+            if binding:
+                with self.db:
+                    self.db.execute('INSERT OR REPLACE INTO channel_efforts VALUES (?,?,?)',
+                                    (thread_id,binding[1],effort))
         if key in self.quota_reads:
             owner = self.quota_reads.pop(key)
             if isinstance(result,dict):

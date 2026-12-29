@@ -237,3 +237,27 @@ with patch.dict(os.environ,TEST_COMPANY_KEY='dummy'), patch.object(proxy.http.cl
         assert [r['model'] for r in results[-1]['result']['data']]==['custom','other']
     client.return_value.request.assert_called_once_with('GET','/v1/models',headers={'Authorization':'Bearer dummy'})
 print('TOML relay draft, history and cache passed')
+
+# Reopen the routing database after settings changes without sending another turn.
+with tempfile.TemporaryDirectory() as directory:
+    database = Path(directory)/'routes.sqlite'
+    disk = sqlite3.connect(database)
+    active = proxy.Router(['app-server'],disk)
+    active.write = lambda profile,msg: sent.append((profile,msg))
+    active.emit = results.append
+    for key, tid, effort in [(931,'one','high'),(932,'two','none'),(933,'one','low')]:
+        active.remember(tid,'company','custom')
+        active.request(dict(id=key,method='thread/settings/update',params=dict(threadId=tid,effort=effort)))
+        response = {'error':{'code':-1,'message':'failed'}} if key==933 else {'result':{}}
+        active.receive('openai',dict(id=key,**response))
+    disk.close()
+    disk = sqlite3.connect(database)
+    reopened = proxy.Router(['app-server'],disk)
+    reopened.write = active.write
+    reopened.emit = results.append
+    for key, tid, effort in [(934,'two','none'),(935,'one','high')]:
+        reopened.request(dict(id=key,method='thread/resume',params=dict(
+            threadId=tid,config=dict(model_reasoning_effort='medium'))))
+        assert sent[-1][1]['params']['config']['model_reasoning_effort']==effort
+    disk.close()
+print('restart effort isolation and rejected settings passed')
